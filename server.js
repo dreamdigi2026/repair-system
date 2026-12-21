@@ -21,8 +21,44 @@ const DEFAULT_TABS_9 = TABS.slice();
 function emptyState() {
   return {
     users: [], sessions: [], customers: [], suppliers: [], parts: [],
-    purchases: [], sales: [], repairs: [], stockMovements: [], resetRequests: []
+    purchases: [], sales: [], repairs: [], repairSheets: [], stockMovements: [], resetRequests: []
   };
+}
+
+/* 獨立維修單（與維修工單無關）：舊版曾把維修單存進 repairs（source='維修單'），
+ * 啟動時遷移到 repairSheets，避免遺失，也不再出現在維修工單分頁。 */
+function normalizeRepairSheet(r) {
+  const name = r.name || r.customerName || '';
+  return {
+    id: r.id || uid(), number: r.number || '', source: '維修單',
+    username: r.username || '', customerId: r.customerId || '',
+    name, customerName: name, phone: r.phone || '',
+    device: r.device || '', serialNumber: r.serialNumber || '',
+    address: r.address || '', email: r.email || '',
+    company: r.company || '', companyPhone: r.companyPhone || '',
+    appointmentDate: r.appointmentDate || '', subject: r.subject || '',
+    repairContent: r.repairContent || r.issue || '',
+    screenshots: Array.isArray(r.screenshots) ? r.screenshots : [],
+    status: r.status && r.status !== '收件' ? r.status : '已送出',
+    createdAt: r.createdAt || now(), updatedAt: r.updatedAt || r.createdAt || now()
+  };
+}
+function migrateRepairSheets() {
+  let changed = false;
+  if (!Array.isArray(state.repairSheets)) { state.repairSheets = []; changed = true; }
+  if (!Array.isArray(state.repairs)) { state.repairs = []; changed = true; }
+  const before = JSON.stringify(state.repairSheets);
+  state.repairSheets = state.repairSheets.map(normalizeRepairSheet);
+  if (JSON.stringify(state.repairSheets) !== before) changed = true;
+  const legacy = state.repairs.filter(r => r.source === '維修單');
+  if (legacy.length) {
+    const ids = new Set(state.repairSheets.map(r => r.id));
+    legacy.forEach(r => { if (!ids.has(r.id)) state.repairSheets.push(normalizeRepairSheet(r)); });
+    state.repairs = state.repairs.filter(r => r.source !== '維修單');
+    changed = true;
+  }
+  state.repairSheets.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return changed;
 }
 
 /* ---------- 儲存層 ---------- */
@@ -42,11 +78,13 @@ async function initStorage() {
     const r = await pgPool.query('SELECT data FROM app_state WHERE id = 1');
     if (r.rows.length) state = Object.assign(emptyState(), r.rows[0].data);
     else await pgPool.query('INSERT INTO app_state (id, data) VALUES (1, $1)', [JSON.stringify(state)]);
+    if (migrateRepairSheets()) await save();
     console.log('資料儲存：Neon Postgres');
   } else {
     try {
       state = Object.assign(emptyState(), JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')));
     } catch (e) { /* 首次啟動尚無檔案 */ }
+    if (migrateRepairSheets()) save();
     console.log('資料儲存：本機 JSON 檔 ' + DATA_FILE);
   }
 }
@@ -94,7 +132,8 @@ function makeRecoveryCode() {
 function repairNumber() {
   let n;
   do { n = 'dr' + String(crypto.randomInt(0, 10000000000)).padStart(10, '0'); }
-  while (state.repairs.some(r => r.number === n));
+  while (state.repairs.some(r => r.number === n) ||
+         (state.repairSheets || []).some(r => r.number === n));
   return n;
 }
 /* 新增維修單 LINE 通知：需同時設定 LINE_CHANNEL_ACCESS_TOKEN 與
@@ -111,14 +150,14 @@ function notifyLineNewRepair(doc) {
   const add = (label, value) => { if (str(value)) lines.push(label + '：' + str(value)); };
   add('維修單號', doc.number);
   add('帳號', doc.username);
-  add('姓名', doc.customerName);
+  add('姓名', doc.name || doc.customerName);
   add('送修設備', doc.device);
   add('機器序號', doc.serialNumber);
   add('公司名稱', doc.company);
   add('公司電話', doc.companyPhone);
-  add('預約維修日期', doc.appointmentDate);
-  add('問題主旨', doc.subject);
-  add('維修內容', doc.repairContent);
+  add('預約送修日期', doc.appointmentDate);
+  add('送修主旨', doc.subject);
+  add('送修內容', doc.repairContent);
   const payload = JSON.stringify({
     to: userId,
     messages: [{ type: 'text', text: lines.join('\n').slice(0, 5000) }]
@@ -263,17 +302,20 @@ function statePayload(user) {
   const tabs = cleanTabs(user.tabs, user.permission);
   const data = {};
   const map = {
-    repairManage: 'repairs', repairs: 'repairs', customers: 'customers', suppliers: 'suppliers',
+    repairManage: 'repairSheets', repairs: 'repairs', customers: 'customers', suppliers: 'suppliers',
     parts: 'parts', purchases: 'purchases', sales: 'sales'
   };
   for (const [tab, key] of Object.entries(map)) if (tabs.includes(tab)) data[key] = state[key];
-  // 權限 1 客戶：只有選「維修單管理」才回傳維修單資料，且只回傳自己帳號的
-  // （帳號相符，或工單客戶連結到註冊客戶資料）；沒有維修工單分頁權限
-  if (user.permission === 1 && !tabs.includes('repairManage')) delete data.repairs;
-  if (user.permission === 1 && data.repairs) {
-    const myCustomerIds = state.customers.filter(c => c.username === user.username).map(c => c.id);
-    data.repairs = data.repairs.filter(r =>
-      r.username === user.username || myCustomerIds.includes(r.customerId));
+  // 權限 1 客戶：只有維修單管理，只回傳自己帳號的獨立維修單
+  // （帳號相符，或連結到註冊客戶資料）；不回傳維修工單
+  if (user.permission === 1) {
+    delete data.repairs;
+    if (!tabs.includes('repairManage')) delete data.repairSheets;
+    if (data.repairSheets) {
+      const myCustomerIds = state.customers.filter(c => c.username === user.username).map(c => c.id);
+      data.repairSheets = data.repairSheets.filter(r =>
+        r.username === user.username || myCustomerIds.includes(r.customerId));
+    }
   }
   if (user.permission === 1) { delete data.parts; delete data.stockMovements; }
   if (tabs.includes('users')) {
@@ -290,10 +332,15 @@ function statePayload(user) {
   return {
     user: publicUser(user), tabs, data,
     // 本人註冊資料（供新增維修單預填，只回傳給本人）
-    profile: {
-      name: user.name || '', address: user.address || '', phone: user.phone || '',
-      email: user.email || '', lineId: user.lineId || ''
-    },
+    profile: (() => {
+      const c = state.customers.find(x => x.username === user.username) || {};
+      return {
+        name: user.name || c.name || '', address: user.address || c.address || '',
+        phone: user.phone || c.phone || '', email: user.email || c.email || '',
+        lineId: user.lineId || c.lineId || '',
+        company: c.company || '', companyPhone: c.companyPhone || c.phone || user.phone || ''
+      };
+    })(),
     // 權限 1 沒有總覽權限，不回傳 stats／報表等營收資料
     stats: (user.permission === 9 && (tabs.includes('dashboard') || tabs.includes('reports')))
       ? stats()
@@ -547,7 +594,7 @@ async function handleApi(req, res, url) {
 
   /* 客戶 / 供應商 / 零件 CRUD（權限 9） */
   const collections = {
-    customers: ['name', 'phone', 'email', 'address', 'lineId', 'username', 'note'],
+    customers: ['name', 'phone', 'email', 'address', 'lineId', 'username', 'company', 'companyPhone', 'note'],
     suppliers: ['company', 'companyPhone', 'mobile', 'lineId', 'address', 'contact', 'note'],
     parts: ['category', 'brand', 'name', 'image', 'brandImage', 'supplierId', 'note']
   };
@@ -673,62 +720,108 @@ async function handleApi(req, res, url) {
     throw new HttpError(404, '找不到操作');
   }
 
-  /* 維修工單（含客戶「新增維修單」：權限 1 只能新增自己的） */
+  /* 獨立維修單（維修單管理／新增維修；與維修工單無關，不扣庫存） */
+  const validateScreenshots = value => {
+    let shots = Array.isArray(value) ? value : [];
+    if (shots.length > 6) bad('問題截圖最多上傳 6 張');
+    shots = shots.map(x => str(x));
+    shots.forEach(x => {
+      if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(x)) bad('問題截圖格式不正確，請重新上傳圖片');
+      if (x.length > 2 * 1024 * 1024) bad('問題截圖檔案太大，請縮小後再上傳');
+    });
+    return shots;
+  };
+  const buildRepairSheet = (me, input, existing) => {
+    const name = str(input.name) || str(input.customerName);
+    const device = str(input.device);
+    const appointmentDate = str(input.appointmentDate);
+    const subject = str(input.subject);
+    const repairContent = str(input.repairContent);
+    const email = str(input.email);
+    if (!name) bad('請輸入姓名');
+    if (!device) bad('請輸入送修設備');
+    if (!appointmentDate) bad('請選擇預約送修日期');
+    if (!subject) bad('請輸入送修主旨');
+    if (!repairContent) bad('請輸入送修內容');
+    if (!isValidEmail(email)) bad('電子信箱格式不正確，請輸入含 @ 與網域的完整 E-mail');
+    // 帳號：客戶固定為登入帳號；管理者可填客戶帳號或選客戶帶入
+    let username = me.permission === 1 ? me.username : str(input.username);
+    let customer = null;
+    if (me.permission === 1) {
+      customer = state.customers.find(c => c.username === me.username) || null;
+    } else if (username) {
+      customer = state.customers.find(c => c.username === username) || null;
+      if (!customer && input.customerId) {
+        customer = state.customers.find(c => c.id === input.customerId) || null;
+      }
+    } else if (input.customerId) {
+      customer = state.customers.find(c => c.id === input.customerId) || null;
+      if (customer) username = customer.username || '';
+    }
+    // 維修單號：表單開啟時自動產生 dr+10 位亂數並唯讀顯示；
+    // 伺服器驗證格式與不重複，不合格或撞號時重新產生，編輯時不可更改。
+    let number = existing ? existing.number : str(input.number);
+    const numberTaken = n => state.repairs.some(r => r.number === n) ||
+      state.repairSheets.some(r => r.number === n && (!existing || r.id !== existing.id));
+    if (!/^dr\d{10}$/.test(number) || numberTaken(number)) {
+      if (existing) number = existing.number;
+      else number = repairNumber();
+    }
+    return normalizeRepairSheet({
+      ...(existing || {}),
+      id: existing ? existing.id : uid(), number, username,
+      customerId: customer ? customer.id : (existing ? existing.customerId : ''),
+      name, customerName: name,
+      phone: me.permission === 1 ? (me.phone || str(input.companyPhone)) : str(input.phone),
+      device, serialNumber: str(input.serialNumber), address: str(input.address), email,
+      company: str(input.company), companyPhone: str(input.companyPhone),
+      appointmentDate, subject, repairContent,
+      screenshots: validateScreenshots(input.screenshots),
+      status: ['已送出', '處理中', '已完成', '取消'].includes(str(input.status))
+        ? str(input.status) : (existing ? existing.status : '已送出'),
+      createdAt: existing ? existing.createdAt : now(), updatedAt: now()
+    });
+  };
+  if (seg === 'repair-sheets') {
+    if (method === 'POST' && !id) {
+      const me = requireLogin(req);
+      const doc = buildRepairSheet(me, body, null);
+      state.repairSheets.unshift(doc);
+      await save();
+      notifyLineNewRepair(doc);
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+    }
+    const me = requireAdmin(req);
+    const idx = state.repairSheets.findIndex(x => x.id === id);
+    if (idx < 0) throw new HttpError(404, '找不到維修單');
+    if (method === 'PUT') {
+      if (body.number && body.number !== state.repairSheets[idx].number) bad('維修單號不能編輯');
+      const doc = buildRepairSheet(me, { ...state.repairSheets[idx], ...body }, state.repairSheets[idx]);
+      state.repairSheets[idx] = doc;
+      await save();
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+    }
+    if (method === 'DELETE') {
+      state.repairSheets = state.repairSheets.filter(x => x.id !== id);
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    throw new HttpError(404, '找不到操作');
+  }
+
+  /* 維修工單（管理者；舊版 sheet 請求相容轉到獨立維修單，不建工單） */
   if (seg === 'repairs') {
     if (method === 'POST' && !id) {
       const me = requireLogin(req);
       const isSheet = me.permission === 1 || body.sheet === true;
       if (isSheet) {
-        // 維修單欄位驗證（管理者與客戶共用）
-        const name = str(body.name) || str(body.customerName);
-        const device = str(body.device);
-        const appointmentDate = str(body.appointmentDate);
-        const subject = str(body.subject);
-        const repairContent = str(body.repairContent);
-        const email = str(body.email);
-        if (!name) bad('請輸入姓名');
-        if (!device) bad('請輸入送修設備');
-        if (!appointmentDate) bad('請選擇預約維修日期');
-        if (!subject) bad('請輸入問題主旨');
-        if (!repairContent) bad('請輸入維修內容');
-        if (!isValidEmail(email)) bad('電子信箱格式不正確，請輸入含 @ 與網域的完整 E-mail');
-        let screenshots = Array.isArray(body.screenshots) ? body.screenshots : [];
-        if (screenshots.length > 6) bad('問題截圖最多上傳 6 張');
-        screenshots = screenshots.map(s => str(s));
-        screenshots.forEach(s => {
-          if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(s)) bad('問題截圖格式不正確，請重新上傳圖片');
-          if (s.length > 2 * 1024 * 1024) bad('問題截圖檔案太大，請縮小後再上傳');
-        });
-        // 帳號：客戶固定為登入帳號；管理者可填客戶帳號或選客戶帶入
-        let username = me.permission === 1 ? me.username : str(body.username);
-        let customer = null;
-        if (me.permission === 1) {
-          customer = state.customers.find(c => c.username === me.username) || null;
-        } else if (body.customerId) {
-          customer = state.customers.find(c => c.id === body.customerId) || null;
-          if (customer && !username) username = customer.username || '';
-        } else if (username) {
-          customer = state.customers.find(c => c.username === username) || null;
-        }
-        const doc = {
-          id: uid(), number: repairNumber(), source: '維修單',
-          username, customerId: customer ? customer.id : '',
-          customerName: name,
-          phone: me.permission === 1 ? (me.phone || str(body.companyPhone)) : str(body.phone),
-          device, serialNumber: str(body.serialNumber),
-          address: str(body.address), email,
-          company: str(body.company), companyPhone: str(body.companyPhone),
-          appointmentDate, subject, repairContent, screenshots,
-          issue: repairContent, accessories: str(body.accessories),
-          status: '收件', dueDate: '', labor: 0, deposit: 0, paid: 0,
-          note: str(body.note), items: [], createdAt: now(), updatedAt: now()
-        };
-        doc.total = repairTotal(doc);
-        state.repairs.unshift(doc);
+        const doc = buildRepairSheet(me, body, null);
+        state.repairSheets.unshift(doc);
         await save();
         notifyLineNewRepair(doc);
         return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
       }
+      if (me.permission !== 9) throw new HttpError(403, '權限 1 客戶只能新增自己的維修單');
       const norm = body.items && body.items.length ? normalizeItems(body.items, 'price') : [];
       norm.forEach(n => { if (num(n.part.quantity) < n.quantity) bad(`零件「${n.part.name}」庫存不足`); });
       const doc = {
