@@ -377,7 +377,6 @@ function viewRepairManage() {
     <input type="search" placeholder="搜尋…" value="${esc(searchText)}"
       oninput="searchText=this.value;renderTab(true)">
     <button class="btn" onclick="openRepairSheetForm()">新增維修單</button>
-    ${isAdmin() ? `<button class="btn secondary" onclick="openRepairForm()">新增維修工單</button>` : ''}
     </div>`;
   return head + (list.length ? repairTable(list) : '<div class="empty">尚無維修單</div>');
 }
