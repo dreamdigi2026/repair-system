@@ -1,6 +1,6 @@
 'use strict';
 const TAB_LABELS = {
-  dashboard: '總覽', repairs: '維修工單', customers: '客戶', suppliers: '供應商',
+  dashboard: '總覽', repairManage: '維修單管理', repairs: '維修工單', customers: '客戶', suppliers: '供應商',
   parts: '零件庫存', purchases: '進貨', sales: '銷貨', reports: '報表', users: '使用者'
 };
 const ALL_TABS = Object.keys(TAB_LABELS);
@@ -278,7 +278,7 @@ function matchSearch(obj) {
 function renderTab(keepFocus) {
   const el = $('#main');
   const views = {
-    dashboard: viewDashboard, repairs: viewRepairs, customers: viewCustomers,
+    dashboard: viewDashboard, repairManage: viewRepairManage, repairs: viewRepairs, customers: viewCustomers,
     suppliers: viewSuppliers, parts: viewParts, purchases: viewPurchases,
     sales: viewSales, reports: viewReports, users: viewUsers
   };
@@ -301,7 +301,7 @@ function openTabPicker() {
     ${modalFoot('儲存', 'saveTabs()')}`);
 }
 function resetTabChecks() {
-  const def = S.user.permission === 9 ? ALL_TABS : ['dashboard', 'repairs', 'parts'];
+  const def = S.user.permission === 9 ? ALL_TABS : ['dashboard', 'repairManage', 'repairs', 'parts'];
   document.querySelectorAll('.tab-check').forEach(c => { c.checked = def.includes(c.value); });
 }
 async function saveTabs() {
@@ -369,6 +369,17 @@ function viewRepairs() {
     ${isAdmin() ? `<button class="btn secondary" onclick="openRepairForm()">新增維修工單</button>` : ''}
     </div>`;
   return head + (list.length ? repairTable(list) : '<div class="empty">尚無維修工單</div>');
+}
+/* ---------- 維修單管理 ---------- */
+function viewRepairManage() {
+  const list = data('repairs').filter(matchSearch);
+  const head = `<div class="toolbar"><h2>維修單管理</h2>
+    <input type="search" placeholder="搜尋…" value="${esc(searchText)}"
+      oninput="searchText=this.value;renderTab(true)">
+    <button class="btn" onclick="openRepairSheetForm()">新增維修單</button>
+    ${isAdmin() ? `<button class="btn secondary" onclick="openRepairForm()">新增維修工單</button>` : ''}
+    </div>`;
+  return head + (list.length ? repairTable(list) : '<div class="empty">尚無維修單</div>');
 }
 function viewRepair(id) {
   const r = data('repairs').find(x => x.id === id);
@@ -907,7 +918,7 @@ function permissionCards(current) {
     <button type="button" class="radio-card ${selectedPermission === p ? 'selected' : ''}"
       id="perm-card-${p}" onclick="pickPermission(${p})"><b>${title}</b><span>${desc}</span></button>`;
   return `<label>啟用權限（點選）</label><div class="radio-cards">
-    ${card(1, '權限 1・客戶', '只能查看，預設總覽／維修工單／零件庫存，可自己選擇分頁')}
+    ${card(1, '權限 1・客戶', '只能查看，預設總覽／維修單管理／維修工單／零件庫存，可自己選擇分頁')}
     ${card(9, '權限 9・後臺管理者', '可使用全部功能並管理使用者，可自己選擇分頁')}
     </div>`;
 }

@@ -13,8 +13,8 @@ const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const TABS = ['dashboard', 'repairs', 'customers', 'suppliers', 'parts', 'purchases', 'sales', 'reports', 'users'];
-const DEFAULT_TABS_1 = ['dashboard', 'repairs', 'parts'];
+const TABS = ['dashboard', 'repairManage', 'repairs', 'customers', 'suppliers', 'parts', 'purchases', 'sales', 'reports', 'users'];
+const DEFAULT_TABS_1 = ['dashboard', 'repairManage', 'repairs', 'parts'];
 const DEFAULT_TABS_9 = TABS.slice();
 
 function emptyState() {
@@ -208,7 +208,7 @@ function statePayload(user) {
   const tabs = cleanTabs(user.tabs, user.permission);
   const data = {};
   const map = {
-    repairs: 'repairs', customers: 'customers', suppliers: 'suppliers',
+    repairManage: 'repairs', repairs: 'repairs', customers: 'customers', suppliers: 'suppliers',
     parts: 'parts', purchases: 'purchases', sales: 'sales'
   };
   for (const [tab, key] of Object.entries(map)) if (tabs.includes(tab)) data[key] = state[key];
