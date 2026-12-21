@@ -717,7 +717,7 @@ function viewUsers() {
       <option value="1" ${permFilter === 1 ? 'selected' : ''}>權限 1・客戶</option>
       <option value="9" ${permFilter === 9 ? 'selected' : ''}>權限 9・後臺管理者</option>
     </select>
-    ${isAdmin() ? `<button class="btn" onclick="openUserForm(null,9)">新增權限 9 使用者</button>` : '<span class="badge">只能查看</span>'}
+    ${isAdmin() ? `<button class="btn" onclick="openUserForm(null,9)">新增使用者</button>` : '<span class="badge">只能查看</span>'}
     </div>
     ${requests.length && isAdmin() ? `<div class="section"><h3>忘記密碼申請</h3>
       ${requests.map(r => `<p>${esc(r.username)}（${esc((r.createdAt || '').slice(0, 16).replace('T', ' '))}）
