@@ -345,7 +345,7 @@ function statePayload(user) {
     if (user.permission === 9) data.resetRequests = state.resetRequests;
   }
   if (tabs.includes('parts')) data.stockMovements = state.stockMovements.slice(-200);
-  // 管理者操作進貨/銷貨/工單時需要選項清單，即使該分頁被隱藏
+  // 管理者操作進貨/銷貨/工單/新增維修選擇客戶時需要選項清單，即使該分頁被隱藏
   if (user.permission === 9) {
     data.parts = data.parts || state.parts;
     data.customers = data.customers || state.customers;
@@ -766,19 +766,21 @@ async function handleApi(req, res, url) {
     if (!subject) bad('請輸入送修主旨');
     if (!repairContent) bad('請輸入送修內容');
     if (!isValidEmail(email)) bad('電子信箱格式不正確，請輸入含 @ 與網域的完整 E-mail');
-    // 帳號：客戶固定為登入帳號；管理者可填客戶帳號或選客戶帶入
+    // 帳號：客戶固定為登入帳號；管理者可從「選擇客戶」帶入，也可不選直接手填。
+    // 管理者明確選了客戶時以該客戶為連結對象；清除選擇且帳號未對應客戶時解除連結。
     let username = me.permission === 1 ? me.username : str(input.username);
     let customer = null;
     if (me.permission === 1) {
       customer = state.customers.find(c => c.username === me.username) || null;
-    } else if (username) {
-      customer = state.customers.find(c => c.username === username) || null;
-      if (!customer && input.customerId) {
-        customer = state.customers.find(c => c.id === input.customerId) || null;
-      }
-    } else if (input.customerId) {
-      customer = state.customers.find(c => c.id === input.customerId) || null;
-      if (customer) username = customer.username || '';
+    } else {
+      const selectedCustomer = input.customerId
+        ? state.customers.find(c => c.id === input.customerId) || null
+        : null;
+      const usernameCustomer = username
+        ? state.customers.find(c => c.username === username) || null
+        : null;
+      customer = selectedCustomer || usernameCustomer;
+      if (customer && !username) username = customer.username || '';
     }
     // 維修單號：表單開啟時自動產生 dr+10 位亂數並唯讀顯示；
     // 伺服器驗證格式與不重複，不合格或撞號時重新產生，編輯時不可更改。
@@ -797,7 +799,7 @@ async function handleApi(req, res, url) {
     return normalizeRepairSheet({
       ...(existing || {}),
       id: existing ? existing.id : uid(), number, username,
-      customerId: customer ? customer.id : (existing ? existing.customerId : ''),
+      customerId: customer ? customer.id : '',
       name, customerName: name,
       phone: me.permission === 1 ? (me.phone || str(input.companyPhone)) : str(input.phone),
       device, serialNumber: str(input.serialNumber), address: str(input.address), email,

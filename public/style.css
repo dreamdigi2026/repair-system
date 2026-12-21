@@ -79,3 +79,7 @@ th{background:#f0f4f8;color:#40536a}
 .lightbox img{max-width:94vw;max-height:94vh;border-radius:8px}
 .readonly{background:#f0f4f8;color:#40536a}
 small.hint{color:#7a8a99}
+.customer-picker{background:#eef5fd;border:1px solid #b9d4f2;border-radius:10px;padding:12px;margin-top:12px}
+.customer-picker label{margin-top:0;color:#123a5f;font-size:15px;font-weight:700}
+.customer-picker select{border-color:#7fb0e3;background:#fff}
+.customer-picker .hint{display:block;margin-top:6px;line-height:1.5}

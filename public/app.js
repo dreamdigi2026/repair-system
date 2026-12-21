@@ -562,8 +562,21 @@ function openRepairSheetForm(editId) {
   sheetScreenshots = existing ? [...(existing.screenshots || [])] : [];
   sheetCustomerId = existing ? (existing.customerId || '') : '';
   const admin = isAdmin();
-  const customers = data('customers').map(c =>
-    `<option value="${c.id}" ${sheetCustomerId === c.id ? 'selected' : ''}>${esc(c.name)}${c.username ? '（' + esc(c.username) + '）' : ''}</option>`).join('');
+  const customerList = admin ? [...data('customers')] : [];
+  // 編輯時預選已連結客戶；舊單若只有帳號，也依帳號找出對應客戶。
+  if (admin && existing && !customerList.some(c => c.id === sheetCustomerId)) {
+    const linked = customerList.find(c => existing.username && c.username === existing.username);
+    sheetCustomerId = linked ? linked.id : '';
+  }
+  const customers = customerList
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hant'))
+    .map(c => {
+      const details = [
+        c.username ? '帳號：' + c.username : '',
+        (c.phone || c.companyPhone) ? '手機：' + (c.phone || c.companyPhone) : ''
+      ].filter(Boolean).join('；');
+      return `<option value="${esc(c.id)}" ${sheetCustomerId === c.id ? 'selected' : ''}>${esc(c.name || '未命名客戶')}${details ? '（' + esc(details) + '）' : ''}</option>`;
+    }).join('');
   const v = f => esc(existing ? (existing[f] || '') : '');
   // 客戶新增時自動預填本人註冊資料（可再修改）；編輯時以既有維修單資料為準
   const profile = (!admin && !existing) ? (S.profile || {}) : {};
@@ -572,13 +585,17 @@ function openRepairSheetForm(editId) {
     <label>維修單號</label>
     <input id="rs-number" class="readonly" value="${esc(existing ? existing.number : newSheetNumber())}" readonly>
     <small class="hint">維修單號由系統自動產生（dr＋10 位亂數），不能編輯。</small>
+    ${admin ? `<div class="customer-picker">
+      <label for="rs-customer">選擇客戶</label>
+      <select id="rs-customer" onchange="fillSheetCustomerData()" ${customerList.length ? '' : 'disabled'}>
+        <option value="">${customerList.length ? '請選擇客戶（選填，也可不選直接手填）' : '尚無客戶資料，請直接手填'}</option>${customers}
+      </select>
+      <small class="hint">選擇後會自動帶入帳號、姓名、地址、E-mail、Line ID、公司名稱與公司電話，帶入後仍可修改。</small>
+    </div>` : ''}
     <label>帳號</label>
     <input id="rs-username" class="${admin ? '' : 'readonly'}"
       value="${esc(existing ? existing.username : (admin ? '' : S.user.username))}"
       ${admin ? 'placeholder="客戶登入帳號（選填）"' : 'readonly'}>
-    ${admin ? `<label>選擇客戶</label>
-    <select id="rs-customer" onchange="fillSheetCustomerData()">
-      <option value="">選擇客戶帶入資料（或下方手填）</option>${customers}</select>` : ''}
     <div class="grid2">
       <div><label>姓名（必填）</label><input id="rs-name" value="${esc(existing ? (existing.name || existing.customerName || '') : (profile.name || ''))}"></div>
       <div><label>送修設備（必填）</label><input id="rs-device" placeholder="例如：ASUS 筆電" value="${v('device')}"></div>
@@ -652,7 +669,7 @@ async function saveRepairSheet(editId) {
   }
   const body = {
     number: val('rs-number'),
-    customerId: sheetCustomerId,
+    customerId: document.getElementById('rs-customer') ? val('rs-customer') : sheetCustomerId,
     username: val('rs-username'), name: val('rs-name'), device: val('rs-device'),
     serialNumber: val('rs-serialNumber'), address: val('rs-address'), email,
     lineId: val('rs-lineId'),
