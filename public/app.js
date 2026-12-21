@@ -365,8 +365,7 @@ function viewRepairs() {
   const head = `<div class="toolbar"><h2>維修工單</h2>
     <input type="search" placeholder="搜尋…" value="${esc(searchText)}"
       oninput="searchText=this.value;renderTab(true)">
-    <button class="btn" onclick="openRepairSheetForm()">新增維修單</button>
-    ${isAdmin() ? `<button class="btn secondary" onclick="openRepairForm()">新增維修工單</button>` : ''}
+    ${isAdmin() ? `<button class="btn" onclick="openRepairForm()">新增維修工單</button>` : ''}
     </div>`;
   return head + (list.length ? repairTable(list) : '<div class="empty">尚無維修工單</div>');
 }
