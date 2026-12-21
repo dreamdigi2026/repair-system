@@ -562,6 +562,9 @@ function openRepairSheetForm(editId) {
   const customers = data('customers').map(c =>
     `<option value="${c.id}" ${sheetCustomerId === c.id ? 'selected' : ''}>${esc(c.name)}${c.username ? '（' + esc(c.username) + '）' : ''}</option>`).join('');
   const v = f => esc(existing ? (existing[f] || '') : '');
+  // 客戶新增時自動預填本人註冊資料（可再修改）；編輯時以既有維修單資料為準
+  const profile = (!admin && !existing) ? (S.profile || {}) : {};
+  const pv = f => esc(existing ? (existing[f] || '') : (profile[f] || ''));
   openModal(`<h3>${existing ? '編輯維修單' : '新增維修'}</h3>
     <label>維修單號</label>
     <input id="rs-number" class="readonly" value="${esc(existing ? existing.number : newSheetNumber())}" readonly>
@@ -570,25 +573,21 @@ function openRepairSheetForm(editId) {
     <input id="rs-username" class="${admin ? '' : 'readonly'}"
       value="${esc(existing ? existing.username : (admin ? '' : S.user.username))}"
       ${admin ? 'placeholder="客戶登入帳號（選填）"' : 'readonly'}>
-    <label>套用客戶資料</label>
-    ${admin ? `<div class="grid2">
-        <div><select id="rs-customer"><option value="">選擇客戶</option>${customers}</select></div>
-        <div><button type="button" class="btn secondary" onclick="applyCustomerData()">套用客戶資料</button></div>
-      </div>`
-      : `<button type="button" class="btn secondary" onclick="applyCustomerData()">套用客戶資料</button>
-         <small class="hint">帶入你註冊時填寫的資料，帶入後可修改。</small>`}
+    ${admin ? `<label>選擇客戶</label>
+    <select id="rs-customer" onchange="fillSheetCustomerData()">
+      <option value="">選擇客戶帶入資料（或下方手填）</option>${customers}</select>` : ''}
     <div class="grid2">
-      <div><label>姓名（必填）</label><input id="rs-name" value="${esc(existing ? (existing.name || existing.customerName) : '')}"></div>
+      <div><label>姓名（必填）</label><input id="rs-name" value="${esc(existing ? (existing.name || existing.customerName || '') : (profile.name || ''))}"></div>
       <div><label>送修設備（必填）</label><input id="rs-device" placeholder="例如：ASUS 筆電" value="${v('device')}"></div>
       <div><label>機器序號</label><input id="rs-serialNumber" value="${v('serialNumber')}"></div>
-      <div><label>地址</label><input id="rs-address" value="${v('address')}"></div>
+      <div><label>地址</label><input id="rs-address" value="${pv('address')}"></div>
       <div><label>電子信箱</label><input id="rs-email" type="email" autocomplete="email"
-        placeholder="example@mail.com" value="${v('email')}"></div>
-      <div><label>公司名稱</label><input id="rs-company" value="${v('company')}"></div>
-      <div><label>公司電話</label><input id="rs-companyPhone" type="tel" value="${v('companyPhone')}"></div>
+        placeholder="example@mail.com" value="${pv('email')}"></div>
+      <div><label>公司名稱</label><input id="rs-company" value="${pv('company')}"></div>
+      <div><label>公司電話</label><input id="rs-companyPhone" type="tel" value="${esc(existing ? (existing.companyPhone || '') : (profile.companyPhone || profile.phone || ''))}"></div>
       <div><label>預約送修日期（必填）</label><input id="rs-appointmentDate" type="date" value="${v('appointmentDate')}"></div>
     </div>
-    <label>Line ID</label><input id="rs-lineId" placeholder="例如：@example 或個人 Line ID" value="${v('lineId')}">
+    <label>Line ID</label><input id="rs-lineId" placeholder="例如：@example 或個人 Line ID" value="${pv('lineId')}">
     <label>送修主旨（必填）</label><input id="rs-subject" placeholder="例如：開機無畫面" value="${v('subject')}">
     <label>送修內容（必填）</label><textarea id="rs-repairContent" rows="3"
       placeholder="請描述故障情形、發生時間與已嘗試的處理方式">${v('repairContent')}</textarea>
@@ -601,26 +600,15 @@ function openRepairSheetForm(editId) {
     ${modalFoot(existing ? '儲存' : '送出維修單', `saveRepairSheet('${existing ? existing.id : ''}')`)}`);
   renderSheetShots();
 }
-function applyCustomerData() {
+// 管理者從下拉選單選擇客戶時帶入資料（帶入後可修改）；未選客戶則保留手填內容
+function fillSheetCustomerData() {
+  const c = data('customers').find(x => x.id === val('rs-customer'));
+  if (!c) { sheetCustomerId = ''; return; }
   const set = (id, value) => { const e = document.getElementById(id); if (e) e.value = value || ''; };
-  if (!isAdmin()) {
-    const p = S.profile || {};
-    set('rs-name', p.name); set('rs-address', p.address); set('rs-email', p.email);
-    set('rs-lineId', p.lineId);
-    set('rs-company', p.company); set('rs-companyPhone', p.companyPhone || p.phone);
-    toast('已套用你的客戶資料，可再修改');
-    return;
-  }
-  let c = data('customers').find(x => x.id === val('rs-customer'));
-  if (!c && val('rs-username')) c = data('customers').find(x => x.username === val('rs-username'));
-  if (!c) { toast('請先選擇客戶，或輸入客戶帳號再套用'); return; }
   sheetCustomerId = c.id;
-  const sel = document.getElementById('rs-customer');
-  if (sel) sel.value = c.id;
   set('rs-username', c.username); set('rs-name', c.name); set('rs-address', c.address);
   set('rs-email', c.email); set('rs-lineId', c.lineId); set('rs-company', c.company);
   set('rs-companyPhone', c.companyPhone || c.phone);
-  toast('已套用客戶資料，可再修改');
 }
 function renderSheetShots() {
   const box = document.getElementById('rs-shots');
