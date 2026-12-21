@@ -27,6 +27,11 @@ function emptyState() {
 
 /* 獨立維修單（與維修工單無關）：舊版曾把維修單存進 repairs（source='維修單'），
  * 啟動時遷移到 repairSheets，避免遺失，也不再出現在維修工單分頁。 */
+const REPAIR_SHEET_STATUSES = ['已接收', '處理中', '已完成', '取消'];
+function normalizeRepairSheetStatus(status) {
+  if (!status || ['收件', '送出中', '已送出'].includes(status)) return '已接收';
+  return status;
+}
 function normalizeRepairSheet(r) {
   const name = r.name || r.customerName || '';
   return {
@@ -39,7 +44,7 @@ function normalizeRepairSheet(r) {
     appointmentDate: r.appointmentDate || '', subject: r.subject || '',
     repairContent: r.repairContent || r.issue || '',
     screenshots: Array.isArray(r.screenshots) ? r.screenshots : [],
-    status: r.status && r.status !== '收件' ? r.status : '已送出',
+    status: normalizeRepairSheetStatus(r.status),
     createdAt: r.createdAt || now(), updatedAt: r.updatedAt || r.createdAt || now()
   };
 }
@@ -768,6 +773,11 @@ async function handleApi(req, res, url) {
       if (existing) number = existing.number;
       else number = repairNumber();
     }
+    const inputStatus = str(input.status);
+    const normalizedInputStatus = inputStatus ? normalizeRepairSheetStatus(inputStatus) : '';
+    const status = REPAIR_SHEET_STATUSES.includes(normalizedInputStatus)
+      ? normalizedInputStatus
+      : (existing ? normalizeRepairSheetStatus(existing.status) : '已接收');
     return normalizeRepairSheet({
       ...(existing || {}),
       id: existing ? existing.id : uid(), number, username,
@@ -779,8 +789,7 @@ async function handleApi(req, res, url) {
       company: str(input.company), companyPhone: str(input.companyPhone),
       appointmentDate, subject, repairContent,
       screenshots: validateScreenshots(input.screenshots),
-      status: ['已送出', '處理中', '已完成', '取消'].includes(str(input.status))
-        ? str(input.status) : (existing ? existing.status : '已送出'),
+      status,
       createdAt: existing ? existing.createdAt : now(), updatedAt: now()
     });
   };

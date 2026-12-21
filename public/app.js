@@ -374,6 +374,9 @@ function viewRepairs() {
   return head + (list.length ? repairTable(list) : '<div class="empty">尚無維修工單</div>');
 }
 /* ---------- 維修單管理（獨立維修單，與維修工單無關） ---------- */
+function repairSheetStatus(status) {
+  return !status || ['收件', '送出中', '已送出'].includes(status) ? '已接收' : status;
+}
 function repairSheetTable(list) {
   return `<table><thead><tr><th>維修單號</th><th>姓名／帳號</th><th>送修設備／送修主旨</th><th>狀態</th>
     <th>預約送修日期</th><th>操作</th></tr></thead>
@@ -381,7 +384,7 @@ function repairSheetTable(list) {
       <td><b>${esc(r.number)}</b></td>
       <td>${esc(r.name || r.customerName)}${r.username ? `<br><small class="hint">${esc(r.username)}</small>` : ''}</td>
       <td>${esc(r.device)}${r.subject ? `<br><small class="hint">${esc(r.subject)}</small>` : ''}</td>
-      <td><span class="badge">${esc(r.status || '已送出')}</span></td>
+      <td><span class="badge">${esc(repairSheetStatus(r.status))}</span></td>
       <td>${esc(r.appointmentDate)}</td>
       <td><div class="actions">
         <button class="btn secondary small" onclick="viewRepairSheet('${r.id}')">明細</button>
@@ -413,7 +416,7 @@ function viewRepairSheet(id) {
     Line ID：${esc(r.lineId)}<br>
     送修主旨：${esc(r.subject)}<br>
     送修內容：${esc(r.repairContent)}<br>
-    狀態：<span class="badge">${esc(r.status || '已送出')}</span></p>
+    狀態：<span class="badge">${esc(repairSheetStatus(r.status))}</span></p>
     ${(r.screenshots || []).length ? `<h4>問題截圖</h4>
       <div class="shot-grid">${r.screenshots.map(x => thumb(x, 'shot')).join('')}</div>` : ''}
     <div class="foot"><button class="btn" onclick="closeModal()">關閉</button></div>`);
@@ -592,8 +595,8 @@ function openRepairSheetForm(editId) {
     <label>送修內容（必填）</label><textarea id="rs-repairContent" rows="3"
       placeholder="請描述故障情形、發生時間與已嘗試的處理方式">${v('repairContent')}</textarea>
     ${admin && existing ? `<label>狀態</label><select id="rs-status">
-      ${['已送出', '處理中', '已完成', '取消'].map(x =>
-        `<option ${x === existing.status ? 'selected' : ''}>${x}</option>`).join('')}</select>` : ''}
+      ${['已接收', '處理中', '已完成', '取消'].map(x =>
+        `<option ${x === repairSheetStatus(existing.status) ? 'selected' : ''}>${x}</option>`).join('')}</select>` : ''}
     <label>問題截圖與預覽（最多 6 張，可多選）</label>
     <input type="file" accept="image/*" multiple onchange="pickScreenshots(this)">
     <div class="shot-grid" id="rs-shots"></div>
@@ -660,7 +663,7 @@ async function saveRepairSheet(editId) {
   };
   const j = await submitModal(
     () => api('/api/repair-sheets' + (editId ? '/' + editId : ''), editId ? 'PUT' : 'POST', body),
-    editId ? '維修單已更新' : '維修單已送出');
+    editId ? '維修單已更新' : '維修單已接收');
   if (j && j.item) toast('維修單號：' + j.item.number);
 }
 function openRepairEdit(id) {
