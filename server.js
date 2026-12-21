@@ -141,29 +141,16 @@ function repairNumber() {
          (state.repairSheets || []).some(r => r.number === n));
   return n;
 }
-/* 新增維修單 LINE 通知：需同時設定 LINE_CHANNEL_ACCESS_TOKEN 與
+/* 維修單 LINE 通知：需同時設定 LINE_CHANNEL_ACCESS_TOKEN 與
  * LINE_NOTIFY_USER_ID（在 Render Environment 設定，勿寫入程式碼或貼聊天）。
- * 未設定或發送失敗只記錄 log，不影響維修單建立。 */
-function notifyLineNewRepair(doc) {
+ * 未設定或發送失敗只記錄 log（不含 token），不影響維修單建立或編輯儲存。 */
+function sendLinePush(lines, logLabel, number) {
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
   const userId = process.env.LINE_NOTIFY_USER_ID;
   if (!token || !userId) {
-    console.log('LINE 通知未設定（缺 LINE_CHANNEL_ACCESS_TOKEN 或 LINE_NOTIFY_USER_ID），略過推播：' + doc.number);
+    console.log('LINE 通知未設定（缺 LINE_CHANNEL_ACCESS_TOKEN 或 LINE_NOTIFY_USER_ID），略過推播：' + number);
     return;
   }
-  const lines = ['🔧 新維修單通知'];
-  const add = (label, value) => { if (str(value)) lines.push(label + '：' + str(value)); };
-  add('維修單號', doc.number);
-  add('帳號', doc.username);
-  add('姓名', doc.name || doc.customerName);
-  add('送修設備', doc.device);
-  add('機器序號', doc.serialNumber);
-  add('公司名稱', doc.company);
-  add('公司電話', doc.companyPhone);
-  add('預約送修日期', doc.appointmentDate);
-  add('Line ID', doc.lineId);
-  add('送修主旨', doc.subject);
-  add('送修內容', doc.repairContent);
   const payload = JSON.stringify({
     to: userId,
     messages: [{ type: 'text', text: lines.join('\n').slice(0, 5000) }]
@@ -183,15 +170,44 @@ function notifyLineNewRepair(doc) {
     res.on('data', chunk => { body += chunk; });
     res.on('end', () => {
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        console.log('LINE 新維修單通知已推播：' + doc.number);
+        console.log('LINE ' + logLabel + '通知已推播：' + number);
       } else {
-        console.error('LINE 新維修單通知失敗（HTTP ' + res.statusCode + '）：' + doc.number + ' ' + body.slice(0, 200));
+        console.error('LINE ' + logLabel + '通知失敗（HTTP ' + res.statusCode + '）：' + number + ' ' + body.slice(0, 200));
       }
     });
   });
   req.on('timeout', () => req.destroy(new Error('LINE API 連線逾時')));
-  req.on('error', err => console.error('LINE 新維修單通知失敗：' + doc.number + ' ' + err.message));
+  req.on('error', err => console.error('LINE ' + logLabel + '通知失敗：' + number + ' ' + err.message));
   req.end(payload);
+}
+function notifyLineNewRepair(doc) {
+  const lines = ['🔧 新維修單通知'];
+  const add = (label, value) => { if (str(value)) lines.push(label + '：' + str(value)); };
+  add('維修單號', doc.number);
+  add('帳號', doc.username);
+  add('姓名', doc.name || doc.customerName);
+  add('送修設備', doc.device);
+  add('機器序號', doc.serialNumber);
+  add('公司名稱', doc.company);
+  add('公司電話', doc.companyPhone);
+  add('預約送修日期', doc.appointmentDate);
+  add('Line ID', doc.lineId);
+  add('送修主旨', doc.subject);
+  add('送修內容', doc.repairContent);
+  sendLinePush(lines, '新維修單', doc.number);
+}
+/* 編輯維修單狀態由非已完成變更為已完成時通知管理者（只通知一次，
+ * 狀態本來就是已完成或編輯其他欄位不重複通知；由呼叫端判斷狀態變更）。 */
+function notifyLineRepairCompleted(doc) {
+  const lines = ['✅ 維修單已完成'];
+  const add = (label, value) => { if (str(value)) lines.push(label + '：' + str(value)); };
+  add('維修單號', doc.number);
+  add('帳號', doc.username);
+  add('姓名', doc.name || doc.customerName);
+  add('送修設備', doc.device);
+  add('送修主旨', doc.subject);
+  add('狀態', doc.status);
+  sendLinePush(lines, '維修單已完成', doc.number);
 }
 function publicUser(u) {
   return { id: u.id, username: u.username, permission: u.permission, tabs: cleanTabs(u.tabs, u.permission), createdAt: u.createdAt };
@@ -807,9 +823,15 @@ async function handleApi(req, res, url) {
     if (idx < 0) throw new HttpError(404, '找不到維修單');
     if (method === 'PUT') {
       if (body.number && body.number !== state.repairSheets[idx].number) bad('維修單號不能編輯');
+      const previousStatus = normalizeRepairSheetStatus(state.repairSheets[idx].status);
       const doc = buildRepairSheet(me, { ...state.repairSheets[idx], ...body }, state.repairSheets[idx]);
       state.repairSheets[idx] = doc;
       await save();
+      // 只在狀態由非已完成變更為已完成時推播一次；本來就是已完成
+      // 或只編輯其他欄位不重複通知。未設定/失敗不影響編輯儲存。
+      if (previousStatus !== '已完成' && doc.status === '已完成') {
+        notifyLineRepairCompleted(doc);
+      }
       return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
     }
     if (method === 'DELETE') {
