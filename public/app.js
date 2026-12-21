@@ -316,9 +316,11 @@ function viewDashboard() {
   const card = (lbl, num) => `<div class="card"><div class="lbl">${lbl}</div><div class="num">${num}</div></div>`;
   const recent = data('repairs').slice(0, 5);
   return `<div class="toolbar"><h2>總覽</h2>
-    ${isAdmin() ? `<button class="btn" onclick="openRepairForm()">新增維修工單</button>
+    ${isAdmin() ? `<button class="btn" onclick="openRepairSheetForm()">新增維修單</button>
+      <button class="btn secondary" onclick="openRepairForm()">新增維修工單</button>
       <button class="btn secondary" onclick="openSupplierForm()">新增供應商</button>
-      <button class="btn secondary" onclick="openPartForm()">新增零件</button>` : '<span class="badge">只能查看</span>'}
+      <button class="btn secondary" onclick="openPartForm()">新增零件</button>`
+      : `<button class="btn" onclick="openRepairSheetForm()">新增維修單</button>`}
     </div>
     <div class="cards">
       ${card('進行中工單', st.activeRepairs ?? '-')}
@@ -344,11 +346,12 @@ function repairTotalClient(r) {
   return Math.round((partsAmt + (Number(r.labor) || 0) + (Number(r.deposit) || 0)) * 1.05);
 }
 function repairTable(list, compact) {
-  return `<table><thead><tr><th>維修單號</th><th>客戶</th><th>設備</th><th>狀態</th>
-    <th>預計完成日</th><th>總金額（含稅金 5%）</th>${compact ? '' : '<th>操作</th>'}</tr></thead>
+  return `<table><thead><tr><th>維修單號</th><th>客戶</th><th>送修設備／問題主旨</th><th>狀態</th>
+    <th>預約／預計日期</th><th>總金額（含稅金 5%）</th>${compact ? '' : '<th>操作</th>'}</tr></thead>
     <tbody>${list.map(r => `<tr>
-      <td><b>${esc(r.number)}</b></td><td>${esc(r.customerName)}</td><td>${esc(r.device)}</td>
-      <td><span class="badge">${esc(r.status)}</span></td><td>${esc(r.dueDate)}</td>
+      <td><b>${esc(r.number)}</b></td><td>${esc(r.customerName)}${r.username ? `<br><small class="hint">${esc(r.username)}</small>` : ''}</td>
+      <td>${esc(r.device)}${r.subject ? `<br><small class="hint">${esc(r.subject)}</small>` : ''}</td>
+      <td><span class="badge">${esc(r.status)}</span></td><td>${esc(r.appointmentDate || r.dueDate)}</td>
       <td>${money(repairTotalClient(r))}</td>
       ${compact ? '' : `<td><div class="actions">
         <button class="btn secondary small" onclick="viewRepair('${r.id}')">明細</button>
@@ -359,19 +362,32 @@ function repairTable(list, compact) {
 }
 function viewRepairs() {
   const list = data('repairs').filter(matchSearch);
-  return toolbar('維修工單', `<button class="btn" onclick="openRepairForm()">新增維修工單</button>`) +
-    (list.length ? repairTable(list) : '<div class="empty">尚無維修工單</div>');
+  const head = `<div class="toolbar"><h2>維修工單</h2>
+    <input type="search" placeholder="搜尋…" value="${esc(searchText)}"
+      oninput="searchText=this.value;renderTab(true)">
+    <button class="btn" onclick="openRepairSheetForm()">新增維修單</button>
+    ${isAdmin() ? `<button class="btn secondary" onclick="openRepairForm()">新增維修工單</button>` : ''}
+    </div>`;
+  return head + (list.length ? repairTable(list) : '<div class="empty">尚無維修工單</div>');
 }
 function viewRepair(id) {
   const r = data('repairs').find(x => x.id === id);
   if (!r) return;
   const tax = repairTotalClient(r) - Math.round(repairTotalClient(r) / 1.05);
   openModal(`<h3>維修工單 ${esc(r.number)}</h3>
-    <p>客戶：${esc(r.customerName)}　電話：${esc(r.phone)}<br>
-    設備：${esc(r.device)}<br>故障描述：${esc(r.issue)}<br>
+    <p>帳號：${esc(r.username)}　姓名：${esc(r.customerName)}　電話：${esc(r.phone)}<br>
+    送修設備：${esc(r.device)}　機器序號：${esc(r.serialNumber)}<br>
+    地址：${esc(r.address)}<br>
+    電子信箱：${r.email ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : ''}<br>
+    公司名稱：${esc(r.company)}　公司電話：${esc(r.companyPhone)}<br>
+    預約維修日期：${esc(r.appointmentDate)}<br>
+    問題主旨：${esc(r.subject)}<br>
+    維修內容：${esc(r.repairContent || r.issue)}<br>
     隨附配件：${esc(r.accessories)}<br>
     狀態：<span class="badge">${esc(r.status)}</span>　預計完成日：${esc(r.dueDate)}<br>
     備註：${esc(r.note)}</p>
+    ${(r.screenshots || []).length ? `<h4>問題截圖</h4>
+      <div class="shot-grid">${r.screenshots.map(s => thumb(s, 'shot')).join('')}</div>` : ''}
     <h4>使用零件</h4>
     ${(r.items || []).length ? `<table><thead><tr><th>圖片</th><th>零件</th><th>數量</th><th>金額</th></tr></thead>
       <tbody>${r.items.map(i => `<tr><td>${thumb(i.image)}</td><td>${esc(i.brand)} ${esc(i.name)}</td>
@@ -483,6 +499,96 @@ async function saveRepair() {
   }), '維修工單已建立，零件已扣庫存');
   if (j && j.item) toast('維修單號：' + j.item.number);
 }
+/* ---------- 新增維修單（客戶可新增自己的；管理者可代填） ---------- */
+let sheetScreenshots = [];
+function openRepairSheetForm() {
+  sheetScreenshots = [];
+  const profile = S.profile || {};
+  const admin = isAdmin();
+  const customers = data('customers').map(c =>
+    `<option value="${c.id}">${esc(c.name)}${c.username ? '（' + esc(c.username) + '）' : ''}</option>`).join('');
+  openModal(`<h3>新增維修單</h3>
+    ${admin ? `<label>選客戶（帶入資料）</label>
+      <select id="rs-customer" onchange="onSheetCustomerChange()">
+        <option value="">手動填寫</option>${customers}</select>` : ''}
+    <label>帳號</label>
+    <input id="rs-username" class="${admin ? '' : 'readonly'}"
+      value="${esc(admin ? '' : S.user.username)}" ${admin ? 'placeholder="客戶登入帳號（選填）"' : 'readonly'}>
+    <div class="grid2">
+      <div><label>姓名（必填）</label><input id="rs-name" value="${esc(admin ? '' : profile.name)}"></div>
+      <div><label>送修設備（必填）</label><input id="rs-device" placeholder="例如：ASUS 筆電"></div>
+      <div><label>機器序號</label><input id="rs-serialNumber"></div>
+      <div><label>地址</label><input id="rs-address" value="${esc(admin ? '' : profile.address)}"></div>
+      <div><label>電子信箱</label><input id="rs-email" type="email" autocomplete="email"
+        placeholder="example@mail.com" value="${esc(admin ? '' : profile.email)}"></div>
+      <div><label>公司名稱</label><input id="rs-company"></div>
+      <div><label>公司電話</label><input id="rs-companyPhone" type="tel"
+        value="${esc(admin ? '' : profile.phone)}"></div>
+      <div><label>預約維修日期（必填）</label><input id="rs-appointmentDate" type="date"></div>
+    </div>
+    <label>問題主旨（必填）</label><input id="rs-subject" placeholder="例如：開機無畫面">
+    <label>維修內容（必填）</label><textarea id="rs-repairContent" rows="3"
+      placeholder="請描述故障情形、發生時間與已嘗試的處理方式"></textarea>
+    <label>問題截圖上傳與預覽（最多 6 張，可多選）</label>
+    <input type="file" accept="image/*" multiple onchange="pickScreenshots(this)">
+    <div class="shot-grid" id="rs-shots"></div>
+    ${modalFoot('送出維修單', 'saveRepairSheet()')}`);
+}
+function onSheetCustomerChange() {
+  const c = data('customers').find(x => x.id === val('rs-customer'));
+  if (!c) return;
+  const set = (id, v) => { const e = document.getElementById(id); if (e) e.value = v || ''; };
+  set('rs-username', c.username); set('rs-name', c.name); set('rs-address', c.address);
+  set('rs-email', c.email); set('rs-companyPhone', c.phone);
+}
+function renderSheetShots() {
+  const box = document.getElementById('rs-shots');
+  if (!box) return;
+  box.innerHTML = sheetScreenshots.map((s, i) => `
+    <div class="shot-item"><img class="thumb shot" src="${esc(s)}" onclick="lightbox(this.src)" alt="">
+    <button type="button" class="btn danger small" onclick="removeScreenshot(${i})">移除</button></div>`).join('');
+}
+function removeScreenshot(i) { sheetScreenshots.splice(i, 1); renderSheetShots(); }
+function pickScreenshots(input) {
+  const files = [...(input.files || [])];
+  files.forEach(file => {
+    if (sheetScreenshots.length >= 6) { toast('問題截圖最多上傳 6 張'); return; }
+    const img = new Image();
+    img.onload = () => {
+      const max = 1000;
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      if (sheetScreenshots.length < 6) sheetScreenshots.push(c.toDataURL('image/jpeg', 0.82));
+      renderSheetShots();
+      URL.revokeObjectURL(img.src);
+    };
+    img.src = URL.createObjectURL(file);
+  });
+  input.value = '';
+}
+async function saveRepairSheet() {
+  const email = val('rs-email');
+  if (!val('rs-name')) return modalError(new Error('請輸入姓名'));
+  if (!val('rs-device')) return modalError(new Error('請輸入送修設備'));
+  if (!val('rs-appointmentDate')) return modalError(new Error('請選擇預約維修日期'));
+  if (!val('rs-subject')) return modalError(new Error('請輸入問題主旨'));
+  if (!val('rs-repairContent')) return modalError(new Error('請輸入維修內容'));
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return modalError(new Error('電子信箱格式不正確，請輸入含 @ 與網域的完整 E-mail'));
+  }
+  const j = await submitModal(() => api('/api/repairs', 'POST', {
+    sheet: true,
+    customerId: document.getElementById('rs-customer') ? val('rs-customer') : '',
+    username: val('rs-username'), name: val('rs-name'), device: val('rs-device'),
+    serialNumber: val('rs-serialNumber'), address: val('rs-address'), email,
+    company: val('rs-company'), companyPhone: val('rs-companyPhone'),
+    appointmentDate: val('rs-appointmentDate'), subject: val('rs-subject'),
+    repairContent: val('rs-repairContent'), screenshots: sheetScreenshots
+  }), '維修單已送出');
+  if (j && j.item) toast('維修單號：' + j.item.number);
+}
 function openRepairEdit(id) {
   const r = data('repairs').find(x => x.id === id);
   openModal(`<h3>編輯維修工單</h3>
@@ -500,6 +606,19 @@ function openRepairEdit(id) {
       <div><label>預計完成日</label><input id="rp-dueDate" type="date" value="${esc(r.dueDate)}"></div>
     </div>
     <label>故障描述</label><textarea id="rp-issue" rows="2">${esc(r.issue)}</textarea>
+    <div class="grid2">
+      <div><label>帳號</label><input id="rp-username" value="${esc(r.username)}"></div>
+      <div><label>機器序號</label><input id="rp-serialNumber" value="${esc(r.serialNumber)}"></div>
+      <div><label>地址</label><input id="rp-address" value="${esc(r.address)}"></div>
+      <div><label>電子信箱</label><input id="rp-email" type="email" value="${esc(r.email)}"></div>
+      <div><label>公司名稱</label><input id="rp-company" value="${esc(r.company)}"></div>
+      <div><label>公司電話</label><input id="rp-companyPhone" value="${esc(r.companyPhone)}"></div>
+      <div><label>預約維修日期</label><input id="rp-appointmentDate" type="date" value="${esc(r.appointmentDate)}"></div>
+      <div><label>問題主旨</label><input id="rp-subject" value="${esc(r.subject)}"></div>
+    </div>
+    <label>維修內容</label><textarea id="rp-repairContent" rows="2">${esc(r.repairContent)}</textarea>
+    ${(r.screenshots || []).length ? `<label>問題截圖</label>
+      <div class="shot-grid">${r.screenshots.map(s => thumb(s, 'shot')).join('')}</div>` : ''}
     <label>隨附配件</label><input id="rp-accessories" value="${esc(r.accessories)}">
     <label>備註</label><input id="rp-note" value="${esc(r.note)}">
     <div class="total-box"><span>總金額（含稅金 5%）</span><span class="amt">${money(repairTotalClient(r))}</span></div>
@@ -510,6 +629,10 @@ async function saveRepairEdit(id) {
     customerName: val('rp-customerName'), phone: val('rp-phone'), device: val('rp-device'),
     status: val('rp-status'), labor: numVal('rp-labor'), deposit: numVal('rp-deposit'),
     paid: numVal('rp-paid'), dueDate: val('rp-dueDate'), issue: val('rp-issue'),
+    username: val('rp-username'), serialNumber: val('rp-serialNumber'),
+    address: val('rp-address'), email: val('rp-email'), company: val('rp-company'),
+    companyPhone: val('rp-companyPhone'), appointmentDate: val('rp-appointmentDate'),
+    subject: val('rp-subject'), repairContent: val('rp-repairContent'),
     accessories: val('rp-accessories'), note: val('rp-note')
   }), '工單已更新');
 }

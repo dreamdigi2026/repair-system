@@ -212,6 +212,12 @@ function statePayload(user) {
     parts: 'parts', purchases: 'purchases', sales: 'sales'
   };
   for (const [tab, key] of Object.entries(map)) if (tabs.includes(tab)) data[key] = state[key];
+  // 權限 1 客戶：維修工單只回傳自己帳號的（帳號相符，或工單客戶連結到註冊客戶資料）
+  if (user.permission === 1 && data.repairs) {
+    const myCustomerIds = state.customers.filter(c => c.username === user.username).map(c => c.id);
+    data.repairs = data.repairs.filter(r =>
+      r.username === user.username || myCustomerIds.includes(r.customerId));
+  }
   if (tabs.includes('users')) {
     data.users = state.users.map(publicUser);
     if (user.permission === 9) data.resetRequests = state.resetRequests;
@@ -225,6 +231,11 @@ function statePayload(user) {
   }
   return {
     user: publicUser(user), tabs, data,
+    // 本人註冊資料（供新增維修單預填，只回傳給本人）
+    profile: {
+      name: user.name || '', address: user.address || '', phone: user.phone || '',
+      email: user.email || '', lineId: user.lineId || ''
+    },
     stats: (tabs.includes('dashboard') || tabs.includes('reports')) ? stats() : null,
     report: tabs.includes('reports') ? buildReport() : null
   };
@@ -600,23 +611,81 @@ async function handleApi(req, res, url) {
     throw new HttpError(404, '找不到操作');
   }
 
-  /* 維修工單 */
+  /* 維修工單（含客戶「新增維修單」：權限 1 只能新增自己的） */
   if (seg === 'repairs') {
-    const me = requireAdmin(req);
     if (method === 'POST' && !id) {
+      const me = requireLogin(req);
+      const isSheet = me.permission === 1 || body.sheet === true;
+      if (isSheet) {
+        // 維修單欄位驗證（管理者與客戶共用）
+        const name = str(body.name) || str(body.customerName);
+        const device = str(body.device);
+        const appointmentDate = str(body.appointmentDate);
+        const subject = str(body.subject);
+        const repairContent = str(body.repairContent);
+        const email = str(body.email);
+        if (!name) bad('請輸入姓名');
+        if (!device) bad('請輸入送修設備');
+        if (!appointmentDate) bad('請選擇預約維修日期');
+        if (!subject) bad('請輸入問題主旨');
+        if (!repairContent) bad('請輸入維修內容');
+        if (!isValidEmail(email)) bad('電子信箱格式不正確，請輸入含 @ 與網域的完整 E-mail');
+        let screenshots = Array.isArray(body.screenshots) ? body.screenshots : [];
+        if (screenshots.length > 6) bad('問題截圖最多上傳 6 張');
+        screenshots = screenshots.map(s => str(s));
+        screenshots.forEach(s => {
+          if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(s)) bad('問題截圖格式不正確，請重新上傳圖片');
+          if (s.length > 2 * 1024 * 1024) bad('問題截圖檔案太大，請縮小後再上傳');
+        });
+        // 帳號：客戶固定為登入帳號；管理者可填客戶帳號或選客戶帶入
+        let username = me.permission === 1 ? me.username : str(body.username);
+        let customer = null;
+        if (me.permission === 1) {
+          customer = state.customers.find(c => c.username === me.username) || null;
+        } else if (body.customerId) {
+          customer = state.customers.find(c => c.id === body.customerId) || null;
+          if (customer && !username) username = customer.username || '';
+        } else if (username) {
+          customer = state.customers.find(c => c.username === username) || null;
+        }
+        const doc = {
+          id: uid(), number: repairNumber(), source: '維修單',
+          username, customerId: customer ? customer.id : '',
+          customerName: name,
+          phone: me.permission === 1 ? (me.phone || str(body.companyPhone)) : str(body.phone),
+          device, serialNumber: str(body.serialNumber),
+          address: str(body.address), email,
+          company: str(body.company), companyPhone: str(body.companyPhone),
+          appointmentDate, subject, repairContent, screenshots,
+          issue: repairContent, accessories: str(body.accessories),
+          status: '收件', dueDate: '', labor: 0, deposit: 0, paid: 0,
+          note: str(body.note), items: [], createdAt: now(), updatedAt: now()
+        };
+        doc.total = repairTotal(doc);
+        state.repairs.unshift(doc);
+        await save();
+        return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+      }
       const norm = body.items && body.items.length ? normalizeItems(body.items, 'price') : [];
       norm.forEach(n => { if (num(n.part.quantity) < n.quantity) bad(`零件「${n.part.name}」庫存不足`); });
       const doc = {
-        id: uid(), number: repairNumber(),
+        id: uid(), number: repairNumber(), source: '工單',
+        username: str(body.username),
         customerId: str(body.customerId),
         customerName: (state.customers.find(c => c.id === body.customerId) || {}).name || str(body.customerName),
         phone: str(body.phone), device: str(body.device), issue: str(body.issue),
+        serialNumber: str(body.serialNumber), address: str(body.address),
+        email: str(body.email), company: str(body.company),
+        companyPhone: str(body.companyPhone), appointmentDate: str(body.appointmentDate),
+        subject: str(body.subject), repairContent: str(body.repairContent),
+        screenshots: Array.isArray(body.screenshots) ? body.screenshots.map(s => str(s)) : [],
         accessories: str(body.accessories), status: str(body.status) || '收件',
         dueDate: str(body.dueDate), labor: num(body.labor), deposit: num(body.deposit),
         paid: num(body.paid), note: str(body.note),
         items: snapshotItems(norm), createdAt: now(), updatedAt: now()
       };
       if (!doc.customerName) bad('請選擇或輸入客戶');
+      if (!isValidEmail(doc.email)) bad('電子信箱格式不正確，請輸入含 @ 與網域的完整 E-mail');
       doc.total = repairTotal(doc);
       applyItemImages(norm);
       norm.forEach(n => moveStock(n.part, -n.quantity, '維修用料', doc.number));
@@ -624,12 +693,16 @@ async function handleApi(req, res, url) {
       await save();
       return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
     }
+    const me = requireAdmin(req);
     const doc = state.repairs.find(x => x.id === id);
     if (!doc) throw new HttpError(404, '找不到維修工單');
     if (method === 'PUT') {
       if (body.number && body.number !== doc.number) bad('維修單號不能編輯');
-      ['customerName', 'phone', 'device', 'issue', 'accessories', 'status', 'dueDate', 'note']
+      ['customerName', 'phone', 'device', 'issue', 'accessories', 'status', 'dueDate', 'note',
+       'username', 'serialNumber', 'address', 'email', 'company', 'companyPhone',
+       'appointmentDate', 'subject', 'repairContent']
         .forEach(f => { if (body[f] != null) doc[f] = str(body[f]); });
+      if (doc.email && !isValidEmail(doc.email)) bad('電子信箱格式不正確，請輸入含 @ 與網域的完整 E-mail');
       ['labor', 'deposit', 'paid'].forEach(f => { if (body[f] != null) doc[f] = num(body[f]); });
       doc.total = repairTotal(doc);
       doc.updatedAt = now();
