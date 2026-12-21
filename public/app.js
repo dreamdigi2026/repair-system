@@ -116,11 +116,7 @@ async function submitModal(fn, okMsg) {
 function loginShell(inner) {
   $('#app').innerHTML = `<div class="login-wrap"><div class="login-card">
     <h1>電腦維修進銷存系統</h1><div class="sub">公開版・請登入後使用</div>${inner}
-    <div class="perm-note">
-      <b>權限 9・後臺管理者</b>：登入後進入管理者頁面，可使用全部功能。<br>
-      <b>權限 1・客戶</b>：登入後進入客戶頁面，只能查看，預設總覽／維修工單／零件庫存。<br>
-      兩種權限登入後都可以自己選擇要顯示的分頁。
-    </div></div></div>`;
+    </div></div>`;
 }
 function renderSetup() {
   loginShell(`
