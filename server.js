@@ -34,7 +34,7 @@ function normalizeRepairSheet(r) {
     username: r.username || '', customerId: r.customerId || '',
     name, customerName: name, phone: r.phone || '',
     device: r.device || '', serialNumber: r.serialNumber || '',
-    address: r.address || '', email: r.email || '',
+    address: r.address || '', email: r.email || '', lineId: r.lineId || '',
     company: r.company || '', companyPhone: r.companyPhone || '',
     appointmentDate: r.appointmentDate || '', subject: r.subject || '',
     repairContent: r.repairContent || r.issue || '',
@@ -156,6 +156,7 @@ function notifyLineNewRepair(doc) {
   add('公司名稱', doc.company);
   add('公司電話', doc.companyPhone);
   add('預約送修日期', doc.appointmentDate);
+  add('Line ID', doc.lineId);
   add('送修主旨', doc.subject);
   add('送修內容', doc.repairContent);
   const payload = JSON.stringify({
@@ -774,6 +775,7 @@ async function handleApi(req, res, url) {
       name, customerName: name,
       phone: me.permission === 1 ? (me.phone || str(input.companyPhone)) : str(input.phone),
       device, serialNumber: str(input.serialNumber), address: str(input.address), email,
+      lineId: str(input.lineId),
       company: str(input.company), companyPhone: str(input.companyPhone),
       appointmentDate, subject, repairContent,
       screenshots: validateScreenshots(input.screenshots),

@@ -410,6 +410,7 @@ function viewRepairSheet(id) {
     電子信箱：${r.email ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : ''}<br>
     公司名稱：${esc(r.company)}　公司電話：${esc(r.companyPhone)}<br>
     預約送修日期：${esc(r.appointmentDate)}<br>
+    Line ID：${esc(r.lineId)}<br>
     送修主旨：${esc(r.subject)}<br>
     送修內容：${esc(r.repairContent)}<br>
     狀態：<span class="badge">${esc(r.status || '已送出')}</span></p>
@@ -587,6 +588,7 @@ function openRepairSheetForm(editId) {
       <div><label>公司電話</label><input id="rs-companyPhone" type="tel" value="${v('companyPhone')}"></div>
       <div><label>預約送修日期（必填）</label><input id="rs-appointmentDate" type="date" value="${v('appointmentDate')}"></div>
     </div>
+    <label>Line ID</label><input id="rs-lineId" placeholder="例如：@example 或個人 Line ID" value="${v('lineId')}">
     <label>送修主旨（必填）</label><input id="rs-subject" placeholder="例如：開機無畫面" value="${v('subject')}">
     <label>送修內容（必填）</label><textarea id="rs-repairContent" rows="3"
       placeholder="請描述故障情形、發生時間與已嘗試的處理方式">${v('repairContent')}</textarea>
@@ -604,6 +606,7 @@ function applyCustomerData() {
   if (!isAdmin()) {
     const p = S.profile || {};
     set('rs-name', p.name); set('rs-address', p.address); set('rs-email', p.email);
+    set('rs-lineId', p.lineId);
     set('rs-company', p.company); set('rs-companyPhone', p.companyPhone || p.phone);
     toast('已套用你的客戶資料，可再修改');
     return;
@@ -615,7 +618,7 @@ function applyCustomerData() {
   const sel = document.getElementById('rs-customer');
   if (sel) sel.value = c.id;
   set('rs-username', c.username); set('rs-name', c.name); set('rs-address', c.address);
-  set('rs-email', c.email); set('rs-company', c.company);
+  set('rs-email', c.email); set('rs-lineId', c.lineId); set('rs-company', c.company);
   set('rs-companyPhone', c.companyPhone || c.phone);
   toast('已套用客戶資料，可再修改');
 }
@@ -661,6 +664,7 @@ async function saveRepairSheet(editId) {
     customerId: sheetCustomerId,
     username: val('rs-username'), name: val('rs-name'), device: val('rs-device'),
     serialNumber: val('rs-serialNumber'), address: val('rs-address'), email,
+    lineId: val('rs-lineId'),
     company: val('rs-company'), companyPhone: val('rs-companyPhone'),
     appointmentDate: val('rs-appointmentDate'), subject: val('rs-subject'),
     repairContent: val('rs-repairContent'), screenshots: sheetScreenshots,
