@@ -157,7 +157,7 @@ function renderLogin(msg, presetUsername) {
 function renderRegister() {
   loginShell(`
     <h3 style="margin:0 0 6px">新增維修帳號</h3>
-    <p style="font-size:14px;color:#5b6b79">填寫資料送出後建立權限 1 客戶帳號，可登入查看並自己選擇要顯示的分頁。</p>
+    <p style="font-size:14px;color:#5b6b79">填寫資料送出後建立權限 1 客戶帳號，登入後使用維修單管理。</p>
     <label>維修帳號（必填）</label><input id="rg-username" autocomplete="username">
     <label>維修密碼（必填，至少 6 個字元）</label>
     <div class="pwd-row"><input id="rg-password" type="password" autocomplete="new-password">
@@ -202,7 +202,9 @@ async function doLogin() {
     if ($('#li-remember').checked) localStorage.setItem('rememberedUsername', username);
     else localStorage.removeItem('rememberedUsername');
     applyState(j);
-    currentTab = S.tabs.includes('dashboard') ? 'dashboard' : S.tabs[0];
+    currentTab = S.user.permission === 1
+      ? 'repairManage'
+      : (S.tabs.includes('dashboard') ? 'dashboard' : S.tabs[0]);
     renderApp();
     toast(S.user.permission === 9 ? '已登入後臺管理者頁面' : '已登入客戶頁面');
   } catch (e) { $('#login-error').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
@@ -292,7 +294,7 @@ function openTabPicker() {
   openModal(`<h3>選擇要顯示的分頁</h3>
     <p><small class="hint">勾選後儲存，上方分頁立即依選擇顯示；選擇存在你的帳號，之後登入沿用。至少選一個。</small></p>
     <div class="check-grid">${ALL_TABS.map(t => {
-      const denied = !isAdmin() && (t === 'parts' || t === 'repairs');
+      const denied = !isAdmin() && t !== 'repairManage';
       return `
       <label${denied ? ` title="權限 1 客戶不能查看${TAB_LABELS[t]}"` : ''}><input type="checkbox" class="tab-check" value="${t}" ${!denied && S.tabs.includes(t) ? 'checked' : ''} ${denied ? 'disabled' : ''}>${TAB_LABELS[t]}${denied ? '（權限 1 不能選擇）' : ''}</label>`;
     }).join('')}
@@ -304,7 +306,7 @@ function openTabPicker() {
     ${modalFoot('儲存', 'saveTabs()')}`);
 }
 function resetTabChecks() {
-  const def = S.user.permission === 9 ? ALL_TABS : ['dashboard', 'repairManage'];
+  const def = S.user.permission === 9 ? ALL_TABS : ['repairManage'];
   document.querySelectorAll('.tab-check').forEach(c => { c.checked = def.includes(c.value); });
 }
 async function saveTabs() {
@@ -918,7 +920,7 @@ function permissionCards(current) {
     <button type="button" class="radio-card ${selectedPermission === p ? 'selected' : ''}"
       id="perm-card-${p}" onclick="pickPermission(${p})"><b>${title}</b><span>${desc}</span></button>`;
   return `<label>啟用權限（點選）</label><div class="radio-cards">
-    ${card(1, '權限 1・客戶', '只能查看，預設總覽／維修單管理，可自己選擇分頁（零件庫存、維修工單除外）')}
+    ${card(1, '權限 1・客戶', '只保留維修單管理，可新增與查看自己的維修單')}
     ${card(9, '權限 9・後臺管理者', '可使用全部功能並管理使用者，可自己選擇分頁')}
     </div>`;
 }

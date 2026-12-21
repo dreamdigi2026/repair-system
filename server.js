@@ -15,7 +15,7 @@ const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const TABS = ['dashboard', 'repairManage', 'repairs', 'customers', 'suppliers', 'parts', 'purchases', 'sales', 'reports', 'users'];
-const DEFAULT_TABS_1 = ['dashboard', 'repairManage'];
+const DEFAULT_TABS_1 = ['repairManage'];
 const DEFAULT_TABS_9 = TABS.slice();
 
 function emptyState() {
@@ -152,11 +152,12 @@ function publicUser(u) {
   return { id: u.id, username: u.username, permission: u.permission, tabs: cleanTabs(u.tabs, u.permission), createdAt: u.createdAt };
 }
 function cleanTabs(tabs, permission) {
-  if (!Array.isArray(tabs)) return permission === 9 ? DEFAULT_TABS_9.slice() : DEFAULT_TABS_1.slice();
-  // 權限 1 客戶沒有零件庫存與維修工單權限：即使既有帳號已選或請求夾帶，一律移除 parts／repairs
-  // （保留 repairManage 維修單管理，客戶仍可新增與查看自己的維修單）
-  const t = TABS.filter(x => tabs.includes(x) && (permission === 9 || (x !== 'parts' && x !== 'repairs')));
-  return t.length ? t : (permission === 9 ? DEFAULT_TABS_9.slice() : DEFAULT_TABS_1.slice());
+  // 權限 1 客戶只保留維修單管理：即使既有帳號已選其他分頁或請求夾帶，
+  // 一律移除 dashboard／repairs／parts 等其他分頁，強制只剩 repairManage。
+  if (permission !== 9) return DEFAULT_TABS_1.slice();
+  if (!Array.isArray(tabs)) return DEFAULT_TABS_9.slice();
+  const t = TABS.filter(x => tabs.includes(x));
+  return t.length ? t : DEFAULT_TABS_9.slice();
 }
 function moveStock(part, delta, reason, ref) {
   part.quantity = num(part.quantity) + delta;
@@ -293,10 +294,11 @@ function statePayload(user) {
       name: user.name || '', address: user.address || '', phone: user.phone || '',
       email: user.email || '', lineId: user.lineId || ''
     },
-    stats: (tabs.includes('dashboard') || tabs.includes('reports'))
-      ? (() => { const st = stats(); if (user.permission === 1) { delete st.partCount; delete st.lowStock; } return st; })()
+    // 權限 1 沒有總覽權限，不回傳 stats／報表等營收資料
+    stats: (user.permission === 9 && (tabs.includes('dashboard') || tabs.includes('reports')))
+      ? stats()
       : null,
-    report: tabs.includes('reports') ? buildReport() : null
+    report: (user.permission === 9 && tabs.includes('reports')) ? buildReport() : null
   };
 }
 function buildReport() {
