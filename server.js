@@ -15,7 +15,7 @@ const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const TABS = ['dashboard', 'repairManage', 'repairs', 'customers', 'suppliers', 'parts', 'purchases', 'sales', 'reports', 'users'];
-const DEFAULT_TABS_1 = ['dashboard', 'repairManage', 'repairs'];
+const DEFAULT_TABS_1 = ['dashboard', 'repairManage'];
 const DEFAULT_TABS_9 = TABS.slice();
 
 function emptyState() {
@@ -153,8 +153,9 @@ function publicUser(u) {
 }
 function cleanTabs(tabs, permission) {
   if (!Array.isArray(tabs)) return permission === 9 ? DEFAULT_TABS_9.slice() : DEFAULT_TABS_1.slice();
-  // 權限 1 客戶沒有零件庫存權限：即使既有帳號已選或請求夾帶，一律移除 parts
-  const t = TABS.filter(x => tabs.includes(x) && (permission === 9 || x !== 'parts'));
+  // 權限 1 客戶沒有零件庫存與維修工單權限：即使既有帳號已選或請求夾帶，一律移除 parts／repairs
+  // （保留 repairManage 維修單管理，客戶仍可新增與查看自己的維修單）
+  const t = TABS.filter(x => tabs.includes(x) && (permission === 9 || (x !== 'parts' && x !== 'repairs')));
   return t.length ? t : (permission === 9 ? DEFAULT_TABS_9.slice() : DEFAULT_TABS_1.slice());
 }
 function moveStock(part, delta, reason, ref) {
@@ -265,7 +266,9 @@ function statePayload(user) {
     parts: 'parts', purchases: 'purchases', sales: 'sales'
   };
   for (const [tab, key] of Object.entries(map)) if (tabs.includes(tab)) data[key] = state[key];
-  // 權限 1 客戶：維修工單只回傳自己帳號的（帳號相符，或工單客戶連結到註冊客戶資料）
+  // 權限 1 客戶：只有選「維修單管理」才回傳維修單資料，且只回傳自己帳號的
+  // （帳號相符，或工單客戶連結到註冊客戶資料）；沒有維修工單分頁權限
+  if (user.permission === 1 && !tabs.includes('repairManage')) delete data.repairs;
   if (user.permission === 1 && data.repairs) {
     const myCustomerIds = state.customers.filter(c => c.username === user.username).map(c => c.id);
     data.repairs = data.repairs.filter(r =>

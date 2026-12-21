@@ -292,9 +292,9 @@ function openTabPicker() {
   openModal(`<h3>選擇要顯示的分頁</h3>
     <p><small class="hint">勾選後儲存，上方分頁立即依選擇顯示；選擇存在你的帳號，之後登入沿用。至少選一個。</small></p>
     <div class="check-grid">${ALL_TABS.map(t => {
-      const denied = !isAdmin() && t === 'parts';
+      const denied = !isAdmin() && (t === 'parts' || t === 'repairs');
       return `
-      <label${denied ? ' title="權限 1 客戶不能查看零件庫存"' : ''}><input type="checkbox" class="tab-check" value="${t}" ${!denied && S.tabs.includes(t) ? 'checked' : ''} ${denied ? 'disabled' : ''}>${TAB_LABELS[t]}${denied ? '（權限 1 不能選擇）' : ''}</label>`;
+      <label${denied ? ` title="權限 1 客戶不能查看${TAB_LABELS[t]}"` : ''}><input type="checkbox" class="tab-check" value="${t}" ${!denied && S.tabs.includes(t) ? 'checked' : ''} ${denied ? 'disabled' : ''}>${TAB_LABELS[t]}${denied ? '（權限 1 不能選擇）' : ''}</label>`;
     }).join('')}
     </div>
     <div class="actions" style="margin-top:12px">
@@ -304,7 +304,7 @@ function openTabPicker() {
     ${modalFoot('儲存', 'saveTabs()')}`);
 }
 function resetTabChecks() {
-  const def = S.user.permission === 9 ? ALL_TABS : ['dashboard', 'repairManage', 'repairs'];
+  const def = S.user.permission === 9 ? ALL_TABS : ['dashboard', 'repairManage'];
   document.querySelectorAll('.tab-check').forEach(c => { c.checked = def.includes(c.value); });
 }
 async function saveTabs() {
@@ -918,7 +918,7 @@ function permissionCards(current) {
     <button type="button" class="radio-card ${selectedPermission === p ? 'selected' : ''}"
       id="perm-card-${p}" onclick="pickPermission(${p})"><b>${title}</b><span>${desc}</span></button>`;
   return `<label>啟用權限（點選）</label><div class="radio-cards">
-    ${card(1, '權限 1・客戶', '只能查看，預設總覽／維修單管理／維修工單，可自己選擇分頁（零件庫存除外）')}
+    ${card(1, '權限 1・客戶', '只能查看，預設總覽／維修單管理，可自己選擇分頁（零件庫存、維修工單除外）')}
     ${card(9, '權限 9・後臺管理者', '可使用全部功能並管理使用者，可自己選擇分頁')}
     </div>`;
 }
