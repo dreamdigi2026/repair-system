@@ -15,7 +15,7 @@ const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const TABS = ['dashboard', 'repairManage', 'repairs', 'customers', 'suppliers', 'parts', 'purchases', 'sales', 'reports', 'users'];
-const DEFAULT_TABS_1 = ['dashboard', 'repairManage', 'repairs', 'parts'];
+const DEFAULT_TABS_1 = ['dashboard', 'repairManage', 'repairs'];
 const DEFAULT_TABS_9 = TABS.slice();
 
 function emptyState() {
@@ -149,11 +149,12 @@ function notifyLineNewRepair(doc) {
   req.end(payload);
 }
 function publicUser(u) {
-  return { id: u.id, username: u.username, permission: u.permission, tabs: u.tabs, createdAt: u.createdAt };
+  return { id: u.id, username: u.username, permission: u.permission, tabs: cleanTabs(u.tabs, u.permission), createdAt: u.createdAt };
 }
 function cleanTabs(tabs, permission) {
   if (!Array.isArray(tabs)) return permission === 9 ? DEFAULT_TABS_9.slice() : DEFAULT_TABS_1.slice();
-  const t = TABS.filter(x => tabs.includes(x));
+  // 權限 1 客戶沒有零件庫存權限：即使既有帳號已選或請求夾帶，一律移除 parts
+  const t = TABS.filter(x => tabs.includes(x) && (permission === 9 || x !== 'parts'));
   return t.length ? t : (permission === 9 ? DEFAULT_TABS_9.slice() : DEFAULT_TABS_1.slice());
 }
 function moveStock(part, delta, reason, ref) {
@@ -270,6 +271,7 @@ function statePayload(user) {
     data.repairs = data.repairs.filter(r =>
       r.username === user.username || myCustomerIds.includes(r.customerId));
   }
+  if (user.permission === 1) { delete data.parts; delete data.stockMovements; }
   if (tabs.includes('users')) {
     data.users = state.users.map(publicUser);
     if (user.permission === 9) data.resetRequests = state.resetRequests;
@@ -288,7 +290,9 @@ function statePayload(user) {
       name: user.name || '', address: user.address || '', phone: user.phone || '',
       email: user.email || '', lineId: user.lineId || ''
     },
-    stats: (tabs.includes('dashboard') || tabs.includes('reports')) ? stats() : null,
+    stats: (tabs.includes('dashboard') || tabs.includes('reports'))
+      ? (() => { const st = stats(); if (user.permission === 1) { delete st.partCount; delete st.lowStock; } return st; })()
+      : null,
     report: tabs.includes('reports') ? buildReport() : null
   };
 }
@@ -493,7 +497,7 @@ async function handleApi(req, res, url) {
         target.permission = num(body.permission);
       }
       target.username = username;
-      if (body.tabs) target.tabs = cleanTabs(body.tabs, target.permission);
+      target.tabs = cleanTabs(body.tabs || target.tabs, target.permission);
       if (body.password) {
         if (String(body.password).length < 6) bad('密碼至少 6 個字元');
         target.passwordHash = hashSecret(String(body.password));
@@ -507,6 +511,7 @@ async function handleApi(req, res, url) {
         bad('最後一位後臺管理者不能改為權限 1');
       }
       target.permission = num(body.permission);
+      target.tabs = cleanTabs(target.tabs, target.permission);
       await save();
       return sendJson(res, 200, { ok: true, ...statePayload(me) });
     }
