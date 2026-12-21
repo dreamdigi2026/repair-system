@@ -320,6 +320,36 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true, ...statePayload(user) });
   }
 
+  /* 新增維修帳號（未登入註冊，固定權限 1 客戶） */
+  if (seg === 'register' && method === 'POST') {
+    if (!state.users.length) bad('系統尚未建立第一位後臺管理者，請先完成首次設定');
+    const username = str(body.username);
+    const password = String(body.password || '');
+    const name = str(body.name);
+    const address = str(body.address);
+    const phone = str(body.phone);
+    const lineId = str(body.lineId);
+    if (!username) bad('請輸入維修帳號');
+    if (password.length < 6) bad('維修密碼至少 6 個字元');
+    if (!name) bad('請輸入姓名');
+    if (!phone) bad('請輸入手機號碼');
+    if (state.users.some(u => u.username === username)) bad('維修帳號已存在，請換一個帳號');
+    const recoveryCode = makeRecoveryCode();
+    const user = {
+      id: uid(), username, passwordHash: hashSecret(password),
+      recoveryHash: hashSecret(recoveryCode.toUpperCase()),
+      permission: 1, tabs: DEFAULT_TABS_1.slice(), createdAt: now(),
+      name, address, phone, lineId
+    };
+    state.users.push(user);
+    state.customers.push({
+      id: uid(), name, phone, email: '', address, lineId,
+      username, note: '維修帳號：' + username, createdAt: now()
+    });
+    await save();
+    return sendJson(res, 200, { ok: true, username, recoveryCode });
+  }
+
   if (seg === 'logout' && method === 'POST') {
     const token = parseCookies(req).session;
     if (token) {
@@ -441,7 +471,7 @@ async function handleApi(req, res, url) {
 
   /* 客戶 / 供應商 / 零件 CRUD（權限 9） */
   const collections = {
-    customers: ['name', 'phone', 'email', 'address', 'note'],
+    customers: ['name', 'phone', 'email', 'address', 'lineId', 'username', 'note'],
     suppliers: ['company', 'companyPhone', 'mobile', 'lineId', 'address', 'contact', 'note'],
     parts: ['category', 'brand', 'name', 'image', 'brandImage', 'supplierId', 'note']
   };

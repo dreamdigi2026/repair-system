@@ -140,8 +140,8 @@ async function doSetup() {
     showRecovery(j.recoveryCode, '管理者建立成功');
   } catch (e) { $('#login-error').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
 }
-function renderLogin(msg) {
-  const remembered = localStorage.getItem('rememberedUsername') || '';
+function renderLogin(msg, presetUsername) {
+  const remembered = presetUsername || localStorage.getItem('rememberedUsername') || '';
   loginShell(`
     ${msg ? `<div class="notice">${esc(msg)}</div>` : ''}
     <label>帳號</label><input id="li-username" autocomplete="username" value="${esc(remembered)}">
@@ -155,7 +155,39 @@ function renderLogin(msg) {
       <button class="link" onclick="renderForgot()">忘記密碼</button>
     </div>
     <div id="login-error"></div>
-    <button class="btn" onclick="doLogin()">登入</button>`);
+    <button class="btn" onclick="doLogin()">登入</button>
+    <button class="btn secondary" onclick="renderRegister()">新增維修帳號</button>`);
+}
+function renderRegister() {
+  loginShell(`
+    <h3 style="margin:0 0 6px">新增維修帳號</h3>
+    <p style="font-size:14px;color:#5b6b79">填寫資料送出後建立權限 1 客戶帳號，可登入查看並自己選擇要顯示的分頁。</p>
+    <label>維修帳號（必填）</label><input id="rg-username" autocomplete="username">
+    <label>維修密碼（必填，至少 6 個字元）</label>
+    <div class="pwd-row"><input id="rg-password" type="password" autocomplete="new-password">
+      <button type="button" onclick="togglePwd('rg-password')">顯示</button></div>
+    <label>姓名（必填）</label><input id="rg-name" autocomplete="name">
+    <label>地址</label><input id="rg-address" autocomplete="street-address">
+    <label>手機號碼（必填）</label><input id="rg-phone" type="tel" autocomplete="tel">
+    <label>Line ID</label><input id="rg-line-id">
+    <div id="login-error"></div>
+    <button class="btn" onclick="doRegister()">送出資料</button>
+    <div class="row-between"><button class="link" onclick="renderLogin()">回到登入</button></div>`);
+}
+async function doRegister() {
+  try {
+    const username = val('rg-username');
+    const j = await api('/api/register', 'POST', {
+      username,
+      password: val('rg-password'),
+      name: val('rg-name'),
+      address: val('rg-address'),
+      phone: val('rg-phone'),
+      lineId: val('rg-line-id')
+    });
+    renderLogin('維修帳號建立成功，請用新帳號「' + j.username + '」登入。', j.username);
+    showRecovery(j.recoveryCode, '維修帳號建立成功');
+  } catch (e) { $('#login-error').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
 }
 function togglePwd(id) {
   const e = document.getElementById(id);
@@ -491,9 +523,9 @@ async function deleteDoc(seg, id, confirmMsg) {
 function viewCustomers() {
   const list = data('customers').filter(matchSearch);
   return toolbar('客戶', `<button class="btn" onclick="openCustomerForm()">新增客戶</button>`) +
-    (list.length ? `<table><thead><tr><th>名稱</th><th>電話</th><th>Email</th><th>地址</th><th>備註</th><th>操作</th></tr></thead>
-      <tbody>${list.map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td>
-      <td>${esc(c.address)}</td><td>${esc(c.note)}</td>
+    (list.length ? `<table><thead><tr><th>名稱</th><th>手機號碼</th><th>Email</th><th>地址</th><th>Line ID</th><th>備註</th><th>操作</th></tr></thead>
+      <tbody>${list.map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${c.phone ? `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : ''}</td><td>${esc(c.email)}</td>
+      <td>${esc(c.address)}</td><td>${esc(c.lineId)}</td><td>${esc(c.note)}</td>
       <td>${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openCustomerForm('${c.id}')">編輯</button>
         <button class="btn danger small" onclick="deleteDoc('customers','${c.id}','確定刪除此客戶？')">刪除</button></div>` : ''}</td></tr>`).join('')}
@@ -504,16 +536,18 @@ function openCustomerForm(id) {
   openModal(`<h3>${id ? '編輯' : '新增'}客戶</h3>
     <label>客戶名稱</label><input id="cu-name" value="${esc(c.name)}">
     <div class="grid2">
-      <div><label>電話</label><input id="cu-phone" value="${esc(c.phone)}"></div>
+      <div><label>手機號碼</label><input id="cu-phone" type="tel" value="${esc(c.phone)}"></div>
       <div><label>Email</label><input id="cu-email" value="${esc(c.email)}"></div>
     </div>
     <label>地址</label><input id="cu-address" value="${esc(c.address)}">
+    <label>Line ID</label><input id="cu-line-id" value="${esc(c.lineId)}">
     <label>備註</label><input id="cu-note" value="${esc(c.note)}">
     ${modalFoot('儲存', `saveCustomer('${id || ''}')`)}`);
 }
 async function saveCustomer(id) {
+  const existing = data('customers').find(x => x.id === id) || {};
   const body = { name: val('cu-name'), phone: val('cu-phone'), email: val('cu-email'),
-    address: val('cu-address'), note: val('cu-note') };
+    address: val('cu-address'), lineId: val('cu-line-id'), username: existing.username || '', note: val('cu-note') };
   await submitModal(() => api('/api/customers' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body), '客戶已儲存');
 }
 
