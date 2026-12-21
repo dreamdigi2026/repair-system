@@ -71,6 +71,7 @@ const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const str = v => (v == null ? '' : String(v)).trim();
+const isValidEmail = v => !v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 
 function hashSecret(secret) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -328,22 +329,24 @@ async function handleApi(req, res, url) {
     const name = str(body.name);
     const address = str(body.address);
     const phone = str(body.phone);
+    const email = str(body.email);
     const lineId = str(body.lineId);
     if (!username) bad('請輸入維修帳號');
     if (password.length < 6) bad('維修密碼至少 6 個字元');
     if (!name) bad('請輸入姓名');
     if (!phone) bad('請輸入手機號碼');
+    if (!isValidEmail(email)) bad('E-mail 格式不正確，請輸入含 @ 與網域的完整 E-mail');
     if (state.users.some(u => u.username === username)) bad('維修帳號已存在，請換一個帳號');
     const recoveryCode = makeRecoveryCode();
     const user = {
       id: uid(), username, passwordHash: hashSecret(password),
       recoveryHash: hashSecret(recoveryCode.toUpperCase()),
       permission: 1, tabs: DEFAULT_TABS_1.slice(), createdAt: now(),
-      name, address, phone, lineId
+      name, address, phone, email, lineId
     };
     state.users.push(user);
     state.customers.push({
-      id: uid(), name, phone, email: '', address, lineId,
+      id: uid(), name, phone, email, address, lineId,
       username, note: '維修帳號：' + username, createdAt: now()
     });
     await save();
@@ -490,6 +493,7 @@ async function handleApi(req, res, url) {
     };
     const validate = o => {
       if (seg === 'customers' && !o.name) bad('請輸入客戶名稱');
+      if (seg === 'customers' && !isValidEmail(o.email)) bad('E-mail 格式不正確，請輸入含 @ 與網域的完整 E-mail');
       if (seg === 'suppliers' && !o.company) bad('請輸入公司名稱');
       if (seg === 'parts' && !o.name) bad('請輸入零件名稱');
     };
@@ -513,8 +517,9 @@ async function handleApi(req, res, url) {
     if (!item) throw new HttpError(404, '找不到資料');
     if (method === 'PUT') {
       const beforeQty = seg === 'parts' ? num(item.quantity) : 0;
-      Object.assign(item, pick(body));
-      validate(item);
+      const updated = { ...item, ...pick(body) };
+      validate(updated);
+      Object.assign(item, updated);
       if (seg === 'parts') {
         syncBrandImage(item);
         if (item.quantity !== beforeQty) moveStock(item, 0, '盤點調整', '');
