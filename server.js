@@ -339,7 +339,8 @@ function statePayload(user) {
         r.username === user.username || myCustomerIds.includes(r.customerId));
     }
   }
-  if (user.permission === 1) { delete data.parts; delete data.stockMovements; }
+  // 權限 1 不回傳任何客戶清單（新增維修「選擇客戶」只用下方本人 profile）
+  if (user.permission === 1) { delete data.parts; delete data.stockMovements; delete data.customers; }
   if (tabs.includes('users')) {
     data.users = state.users.map(publicUser);
     if (user.permission === 9) data.resetRequests = state.resetRequests;
@@ -357,6 +358,8 @@ function statePayload(user) {
     profile: (() => {
       const c = state.customers.find(x => x.username === user.username) || {};
       return {
+        // 本人識別（供權限 1 新增維修「選擇客戶」選單使用，只含自己一位）
+        id: c.id || '', customerId: c.id || '', username: user.username,
         name: user.name || c.name || '', address: user.address || c.address || '',
         phone: user.phone || c.phone || '', email: user.email || c.email || '',
         lineId: user.lineId || c.lineId || '',
@@ -771,6 +774,8 @@ async function handleApi(req, res, url) {
     let username = me.permission === 1 ? me.username : str(input.username);
     let customer = null;
     if (me.permission === 1) {
+      // 權限 1 完全忽略請求夾帶的 customerId（偽造其他客戶 id 無效），
+      // 一律連結本人帳號對應的客戶資料。
       customer = state.customers.find(c => c.username === me.username) || null;
     } else {
       const selectedCustomer = input.customerId

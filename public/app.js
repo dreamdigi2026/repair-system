@@ -553,6 +553,7 @@ async function saveRepair() {
 /* ---------- 新增維修（獨立維修單，與維修工單無關） ---------- */
 let sheetScreenshots = [];
 let sheetCustomerId = '';
+let sheetSelfCustomer = null; // 權限 1 本人資料（選擇客戶選單只含自己）
 function newSheetNumber() {
   const n = crypto.getRandomValues(new Uint32Array(1))[0] % 10000000000;
   return 'dr' + String(n).padStart(10, '0');
@@ -562,7 +563,18 @@ function openRepairSheetForm(editId) {
   sheetScreenshots = existing ? [...(existing.screenshots || [])] : [];
   sheetCustomerId = existing ? (existing.customerId || '') : '';
   const admin = isAdmin();
-  const customerList = admin ? [...data('customers')] : [];
+  // 權限 1「選擇客戶」只包含自己一位（用本人 profile，不拿其他客戶資料），預設選中自己。
+  const selfProfile = S.profile || {};
+  sheetSelfCustomer = admin ? null : {
+    id: selfProfile.customerId || selfProfile.id || S.user.username,
+    username: S.user.username,
+    name: selfProfile.name || S.user.username,
+    phone: selfProfile.phone || '', address: selfProfile.address || '',
+    email: selfProfile.email || '', lineId: selfProfile.lineId || '',
+    company: selfProfile.company || '', companyPhone: selfProfile.companyPhone || ''
+  };
+  const customerList = admin ? [...data('customers')] : [sheetSelfCustomer];
+  if (!admin) sheetCustomerId = sheetSelfCustomer.id;
   // 編輯時預選已連結客戶；舊單若只有帳號，也依帳號找出對應客戶。
   if (admin && existing && !customerList.some(c => c.id === sheetCustomerId)) {
     const linked = customerList.find(c => existing.username && c.username === existing.username);
@@ -585,13 +597,15 @@ function openRepairSheetForm(editId) {
     <label>維修單號</label>
     <input id="rs-number" class="readonly" value="${esc(existing ? existing.number : newSheetNumber())}" readonly>
     <small class="hint">維修單號由系統自動產生（dr＋10 位亂數），不能編輯。</small>
-    ${admin ? `<div class="customer-picker">
+    <div class="customer-picker">
       <label for="rs-customer">選擇客戶</label>
       <select id="rs-customer" onchange="fillSheetCustomerData()" ${customerList.length ? '' : 'disabled'}>
-        <option value="">${customerList.length ? '請選擇客戶（選填，也可不選直接手填）' : '尚無客戶資料，請直接手填'}</option>${customers}
+        ${admin ? `<option value="">${customerList.length ? '請選擇客戶（選填，也可不選直接手填）' : '尚無客戶資料，請直接手填'}</option>` : ''}${customers}
       </select>
-      <small class="hint">選擇後會自動帶入帳號、姓名、地址、E-mail、Line ID、公司名稱與公司電話，帶入後仍可修改。</small>
-    </div>` : ''}
+      <small class="hint">${admin
+        ? '選擇後會自動帶入帳號、姓名、地址、E-mail、Line ID、公司名稱與公司電話，帶入後仍可修改。'
+        : '只能選擇自己，選擇後會自動帶入自己的帳號、姓名、地址、E-mail、Line ID、公司名稱與公司電話，帶入後仍可修改。'}</small>
+    </div>
     <label>帳號</label>
     <input id="rs-username" class="${admin ? '' : 'readonly'}"
       value="${esc(existing ? existing.username : (admin ? '' : S.user.username))}"
@@ -620,9 +634,12 @@ function openRepairSheetForm(editId) {
     ${modalFoot(existing ? '儲存' : '送出維修單', `saveRepairSheet('${existing ? existing.id : ''}')`)}`);
   renderSheetShots();
 }
-// 管理者從下拉選單選擇客戶時帶入資料（帶入後可修改）；未選客戶則保留手填內容
+// 從下拉選單選擇客戶時帶入資料（帶入後可修改）；未選客戶則保留手填內容。
+// 權限 1 選單只有自己一位，資料來自本人 profile（sheetSelfCustomer）。
 function fillSheetCustomerData() {
-  const c = data('customers').find(x => x.id === val('rs-customer'));
+  const selectedId = val('rs-customer');
+  const c = data('customers').find(x => x.id === selectedId) ||
+    (sheetSelfCustomer && sheetSelfCustomer.id === selectedId ? sheetSelfCustomer : null);
   if (!c) { sheetCustomerId = ''; return; }
   const set = (id, value) => { const e = document.getElementById(id); if (e) e.value = value || ''; };
   sheetCustomerId = c.id;
