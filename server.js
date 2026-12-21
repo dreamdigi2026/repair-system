@@ -339,7 +339,7 @@ function statePayload(user) {
         r.username === user.username || myCustomerIds.includes(r.customerId));
     }
   }
-  // 權限 1 不回傳任何客戶清單（新增維修「選擇客戶」只用下方本人 profile）
+  // 權限 1 不回傳任何客戶清單（新增維修直接帶入下方本人 profile）
   if (user.permission === 1) { delete data.parts; delete data.stockMovements; delete data.customers; }
   if (tabs.includes('users')) {
     data.users = state.users.map(publicUser);
@@ -358,7 +358,7 @@ function statePayload(user) {
     profile: (() => {
       const c = state.customers.find(x => x.username === user.username) || {};
       return {
-        // 本人識別（供權限 1 新增維修「選擇客戶」選單使用，只含自己一位）
+        // 本人識別（供權限 1 新增維修直接帶入本人資料，只含自己）
         id: c.id || '', customerId: c.id || '', username: user.username,
         name: user.name || c.name || '', address: user.address || c.address || '',
         phone: user.phone || c.phone || '', email: user.email || c.email || '',
