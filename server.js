@@ -1,0 +1,654 @@
+'use strict';
+/*
+ * 電腦維修進銷存系統（公開版）
+ * Node.js 原生 http 單一服務；資料存 Neon Postgres（DATABASE_URL），
+ * 未設定 DATABASE_URL 時改存本機 data.json，方便本機測試。
+ * 圖片以 base64 data URL 存在資料中。
+ */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const TABS = ['dashboard', 'repairs', 'customers', 'suppliers', 'parts', 'purchases', 'sales', 'reports', 'users'];
+const DEFAULT_TABS_1 = ['dashboard', 'repairs', 'parts'];
+const DEFAULT_TABS_9 = TABS.slice();
+
+function emptyState() {
+  return {
+    users: [], sessions: [], customers: [], suppliers: [], parts: [],
+    purchases: [], sales: [], repairs: [], stockMovements: [], resetRequests: []
+  };
+}
+
+/* ---------- 儲存層 ---------- */
+let state = emptyState();
+let pgPool = null;
+let saveQueue = Promise.resolve();
+
+async function initStorage() {
+  if (process.env.DATABASE_URL) {
+    const { Pool } = require('pg');
+    pgPool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      ssl: /sslmode=require|neon\.tech/.test(process.env.DATABASE_URL)
+        ? { rejectUnauthorized: false } : undefined
+    });
+    await pgPool.query('CREATE TABLE IF NOT EXISTS app_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
+    const r = await pgPool.query('SELECT data FROM app_state WHERE id = 1');
+    if (r.rows.length) state = Object.assign(emptyState(), r.rows[0].data);
+    else await pgPool.query('INSERT INTO app_state (id, data) VALUES (1, $1)', [JSON.stringify(state)]);
+    console.log('資料儲存：Neon Postgres');
+  } else {
+    try {
+      state = Object.assign(emptyState(), JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')));
+    } catch (e) { /* 首次啟動尚無檔案 */ }
+    console.log('資料儲存：本機 JSON 檔 ' + DATA_FILE);
+  }
+}
+
+function save() {
+  const snapshot = JSON.stringify(state);
+  saveQueue = saveQueue.then(async () => {
+    if (pgPool) {
+      await pgPool.query(
+        'INSERT INTO app_state (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = $1',
+        [snapshot]);
+    } else {
+      const tmp = DATA_FILE + '.tmp';
+      fs.writeFileSync(tmp, snapshot);
+      fs.renameSync(tmp, DATA_FILE);
+    }
+  }).catch(err => console.error('儲存失敗', err));
+  return saveQueue;
+}
+
+/* ---------- 工具 ---------- */
+const uid = () => crypto.randomUUID();
+const now = () => new Date().toISOString();
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const str = v => (v == null ? '' : String(v)).trim();
+
+function hashSecret(secret) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(secret), salt, 64).toString('hex');
+  return salt + ':' + hash;
+}
+function verifySecret(secret, stored) {
+  if (!stored || !stored.includes(':')) return false;
+  const [salt, hash] = stored.split(':');
+  const calc = crypto.scryptSync(String(secret), salt, 64);
+  const orig = Buffer.from(hash, 'hex');
+  return calc.length === orig.length && crypto.timingSafeEqual(calc, orig);
+}
+function makeRecoveryCode() {
+  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const pick = () => Array.from(crypto.randomBytes(4), b => chars[b % chars.length]).join('');
+  return pick() + '-' + pick() + '-' + pick();
+}
+function repairNumber() {
+  let n;
+  do { n = 'dr' + String(crypto.randomInt(0, 10000000000)).padStart(10, '0'); }
+  while (state.repairs.some(r => r.number === n));
+  return n;
+}
+function publicUser(u) {
+  return { id: u.id, username: u.username, permission: u.permission, tabs: u.tabs, createdAt: u.createdAt };
+}
+function cleanTabs(tabs, permission) {
+  if (!Array.isArray(tabs)) return permission === 9 ? DEFAULT_TABS_9.slice() : DEFAULT_TABS_1.slice();
+  const t = TABS.filter(x => tabs.includes(x));
+  return t.length ? t : (permission === 9 ? DEFAULT_TABS_9.slice() : DEFAULT_TABS_1.slice());
+}
+function moveStock(part, delta, reason, ref) {
+  part.quantity = num(part.quantity) + delta;
+  state.stockMovements.push({
+    id: uid(), partId: part.id, partName: part.name, delta,
+    balance: part.quantity, reason, ref: ref || '', createdAt: now()
+  });
+}
+function repairTotal(r) {
+  const partsAmount = (r.items || []).reduce((s, i) => s + num(i.price) * num(i.quantity), 0);
+  return Math.round((partsAmount + num(r.labor) + num(r.deposit)) * 1.05);
+}
+function stats() {
+  const month = now().slice(0, 7);
+  const active = state.repairs.filter(r => !['已取件', '取消'].includes(r.status));
+  return {
+    repairCount: state.repairs.length,
+    activeRepairs: active.length,
+    readyRepairs: state.repairs.filter(r => r.status === '待取件').length,
+    customerCount: state.customers.length,
+    supplierCount: state.suppliers.length,
+    partCount: state.parts.length,
+    lowStock: state.parts.filter(p => num(p.quantity) <= num(p.safetyStock)).length,
+    monthSales: state.sales.filter(s => (s.date || '').startsWith(month))
+      .reduce((a, s) => a + num(s.total), 0),
+    monthPurchases: state.purchases.filter(s => (s.date || '').startsWith(month))
+      .reduce((a, s) => a + num(s.total), 0),
+    monthRepairRevenue: state.repairs.filter(r => (r.createdAt || '').startsWith(month))
+      .reduce((a, r) => a + repairTotal(r), 0),
+    receivable: state.repairs.filter(r => r.status !== '取消')
+      .reduce((a, r) => a + Math.max(0, repairTotal(r) - num(r.paid)), 0)
+  };
+}
+
+/* ---------- session ---------- */
+function parseCookies(req) {
+  const out = {};
+  (req.headers.cookie || '').split(';').forEach(p => {
+    const i = p.indexOf('=');
+    if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim());
+  });
+  return out;
+}
+function currentUser(req) {
+  const token = parseCookies(req).session;
+  if (!token) return null;
+  const hash = crypto.createHash('sha256').update(token).digest('hex');
+  const s = state.sessions.find(x => x.tokenHash === hash && x.expiresAt > now());
+  if (!s) return null;
+  return state.users.find(u => u.id === s.userId) || null;
+}
+function startSession(res, user) {
+  const token = crypto.randomBytes(32).toString('hex');
+  state.sessions = state.sessions.filter(s => s.expiresAt > now());
+  state.sessions.push({
+    tokenHash: crypto.createHash('sha256').update(token).digest('hex'),
+    userId: user.id,
+    expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString()
+  });
+  res.setHeader('Set-Cookie',
+    `session=${token}; HttpOnly; Path=/; Max-Age=${30 * 24 * 3600}; SameSite=Lax` +
+    (process.env.NODE_ENV === 'production' ? '; Secure' : ''));
+}
+
+/* ---------- HTTP 基礎 ---------- */
+function sendJson(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(body);
+}
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', c => {
+      size += c.length;
+      if (size > 25 * 1024 * 1024) { reject(new Error('資料太大，圖片請縮小後再上傳')); req.destroy(); }
+      else chunks.push(c);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch (e) { reject(new Error('請求格式錯誤')); }
+    });
+    req.on('error', reject);
+  });
+}
+class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+const bad = msg => { throw new HttpError(400, msg); };
+
+function requireLogin(req) {
+  const u = currentUser(req);
+  if (!u) throw new HttpError(401, '請先登入');
+  return u;
+}
+function requireAdmin(req) {
+  const u = requireLogin(req);
+  if (u.permission !== 9) throw new HttpError(403, '權限 1 客戶只能查看，不能新增、修改或刪除');
+  return u;
+}
+
+/* ---------- 資料回傳（依選擇分頁過濾） ---------- */
+function statePayload(user) {
+  const tabs = cleanTabs(user.tabs, user.permission);
+  const data = {};
+  const map = {
+    repairs: 'repairs', customers: 'customers', suppliers: 'suppliers',
+    parts: 'parts', purchases: 'purchases', sales: 'sales'
+  };
+  for (const [tab, key] of Object.entries(map)) if (tabs.includes(tab)) data[key] = state[key];
+  if (tabs.includes('users')) {
+    data.users = state.users.map(publicUser);
+    if (user.permission === 9) data.resetRequests = state.resetRequests;
+  }
+  if (tabs.includes('parts')) data.stockMovements = state.stockMovements.slice(-200);
+  // 管理者操作進貨/銷貨/工單時需要選項清單，即使該分頁被隱藏
+  if (user.permission === 9) {
+    data.parts = data.parts || state.parts;
+    data.customers = data.customers || state.customers;
+    data.suppliers = data.suppliers || state.suppliers;
+  }
+  return {
+    user: publicUser(user), tabs, data,
+    stats: (tabs.includes('dashboard') || tabs.includes('reports')) ? stats() : null,
+    report: tabs.includes('reports') ? buildReport() : null
+  };
+}
+function buildReport() {
+  const months = {};
+  const bump = (date, key, amt) => {
+    const m = (date || '').slice(0, 7); if (!m) return;
+    months[m] = months[m] || { month: m, sales: 0, purchases: 0, repairs: 0 };
+    months[m][key] += amt;
+  };
+  state.sales.forEach(s => bump(s.date, 'sales', num(s.total)));
+  state.purchases.forEach(s => bump(s.date, 'purchases', num(s.total)));
+  state.repairs.forEach(r => bump(r.createdAt, 'repairs', repairTotal(r)));
+  const topParts = {};
+  [...state.sales, ...state.repairs].forEach(doc => (doc.items || []).forEach(i => {
+    topParts[i.name] = (topParts[i.name] || 0) + num(i.quantity);
+  }));
+  return {
+    months: Object.values(months).sort((a, b) => b.month.localeCompare(a.month)).slice(0, 12),
+    topParts: Object.entries(topParts).map(([name, quantity]) => ({ name, quantity }))
+      .sort((a, b) => b.quantity - a.quantity).slice(0, 10),
+    totalSales: state.sales.reduce((a, s) => a + num(s.total), 0),
+    totalPurchases: state.purchases.reduce((a, s) => a + num(s.total), 0),
+    totalRepairs: state.repairs.reduce((a, r) => a + repairTotal(r), 0)
+  };
+}
+
+/* ---------- 明細處理（進貨/銷貨/工單共用） ---------- */
+function normalizeItems(items, priceField) {
+  if (!Array.isArray(items) || !items.length) bad('請至少加入一項零件');
+  return items.map(i => {
+    const part = state.parts.find(p => p.id === i.partId);
+    if (!part) bad('找不到所選零件');
+    const quantity = num(i.quantity);
+    if (quantity <= 0) bad('零件數量必須大於 0');
+    return {
+      part, quantity,
+      price: i[priceField] == null || i[priceField] === '' ? num(part.price) : num(i[priceField]),
+      image: str(i.image)
+    };
+  });
+}
+function snapshotItems(norm) {
+  return norm.map(n => ({
+    partId: n.part.id, name: n.part.name, category: n.part.category || '',
+    brand: n.part.brand || '', quantity: n.quantity, price: n.price,
+    image: n.image || n.part.image || ''
+  }));
+}
+function applyItemImages(norm) {
+  norm.forEach(n => { if (n.image) n.part.image = n.image; });
+}
+
+/* ---------- API ---------- */
+async function handleApi(req, res, url) {
+  const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
+  const seg = parts[1] || '';
+  const id = parts[2] || '';
+  const action = parts[3] || '';
+  const method = req.method;
+  const body = method === 'GET' ? {} : await readBody(req);
+
+  if (seg === 'state' && method === 'GET') {
+    if (!state.users.length) return sendJson(res, 200, { needsSetup: true });
+    const user = currentUser(req);
+    if (!user) return sendJson(res, 200, { needsLogin: true });
+    return sendJson(res, 200, statePayload(user));
+  }
+
+  if (seg === 'setup' && method === 'POST') {
+    if (state.users.length) bad('系統已建立第一位管理者，請直接登入');
+    const username = str(body.username), password = String(body.password || '');
+    if (!username || password.length < 6) bad('請輸入帳號，密碼至少 6 個字元');
+    const recoveryCode = makeRecoveryCode();
+    const user = {
+      id: uid(), username, passwordHash: hashSecret(password),
+      recoveryHash: hashSecret(recoveryCode.toUpperCase()),
+      permission: 9, tabs: DEFAULT_TABS_9.slice(), createdAt: now()
+    };
+    state.users.push(user);
+    startSession(res, user);
+    await save();
+    return sendJson(res, 200, { ok: true, recoveryCode, ...statePayload(user) });
+  }
+
+  if (seg === 'login' && method === 'POST') {
+    const user = state.users.find(u => u.username === str(body.username));
+    if (!user || !verifySecret(String(body.password || ''), user.passwordHash)) {
+      throw new HttpError(401, '使用者帳號或密碼不正確');
+    }
+    startSession(res, user);
+    await save();
+    return sendJson(res, 200, { ok: true, ...statePayload(user) });
+  }
+
+  if (seg === 'logout' && method === 'POST') {
+    const token = parseCookies(req).session;
+    if (token) {
+      const hash = crypto.createHash('sha256').update(token).digest('hex');
+      state.sessions = state.sessions.filter(s => s.tokenHash !== hash);
+      await save();
+    }
+    res.setHeader('Set-Cookie', 'session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax');
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (seg === 'forgot' && id === 'request' && method === 'POST') {
+    const username = str(body.username);
+    if (username && state.users.some(u => u.username === username) &&
+        !state.resetRequests.some(r => r.username === username)) {
+      state.resetRequests.push({ id: uid(), username, createdAt: now() });
+      await save();
+    }
+    return sendJson(res, 200, { ok: true, message: '若帳號存在，已送出申請，請後臺管理者確認身分後重設密碼。' });
+  }
+
+  if (seg === 'forgot' && id === 'reset' && method === 'POST') {
+    const user = state.users.find(u => u.username === str(body.username));
+    const code = str(body.recoveryCode).toUpperCase();
+    const password = String(body.newPassword || '');
+    if (!user || !verifySecret(code, user.recoveryHash)) {
+      throw new HttpError(400, '帳號或復原碼不正確');
+    }
+    if (password.length < 6) bad('新密碼至少 6 個字元');
+    const recoveryCode = makeRecoveryCode();
+    user.passwordHash = hashSecret(password);
+    user.recoveryHash = hashSecret(recoveryCode.toUpperCase());
+    state.sessions = state.sessions.filter(s => s.userId !== user.id);
+    state.resetRequests = state.resetRequests.filter(r => r.username !== user.username);
+    startSession(res, user);
+    await save();
+    return sendJson(res, 200, { ok: true, recoveryCode, ...statePayload(user) });
+  }
+
+  if (seg === 'me' && id === 'tabs' && method === 'POST') {
+    const user = requireLogin(req);
+    if (!Array.isArray(body.tabs) || !body.tabs.some(t => TABS.includes(t))) bad('至少選擇一個分頁');
+    user.tabs = cleanTabs(body.tabs, user.permission);
+    await save();
+    return sendJson(res, 200, { ok: true, ...statePayload(user) });
+  }
+
+  /* 使用者管理（權限 9） */
+  if (seg === 'users') {
+    const me = requireAdmin(req);
+    if (method === 'POST' && !id) {
+      const username = str(body.username), password = String(body.password || '');
+      if (!username || password.length < 6) bad('請輸入帳號，密碼至少 6 個字元');
+      if (state.users.some(u => u.username === username)) bad('帳號已存在');
+      if (![1, 9].includes(num(body.permission))) bad('請先選擇啟用權限 1 或權限 9');
+      const permission = num(body.permission);
+      const recoveryCode = makeRecoveryCode();
+      const user = {
+        id: uid(), username, passwordHash: hashSecret(password),
+        recoveryHash: hashSecret(recoveryCode.toUpperCase()),
+        permission, tabs: cleanTabs(body.tabs, permission), createdAt: now()
+      };
+      state.users.push(user);
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me), recoveryCode, createdUser: publicUser(user) });
+    }
+    const target = state.users.find(u => u.id === id);
+    if (!target) throw new HttpError(404, '找不到使用者');
+    const admins = state.users.filter(u => u.permission === 9);
+    if (method === 'PUT' && !action) {
+      const username = str(body.username) || target.username;
+      if (state.users.some(u => u.id !== id && u.username === username)) bad('帳號已存在');
+      if ([1, 9].includes(num(body.permission)) && num(body.permission) !== target.permission) {
+        if (target.permission === 9 && admins.length <= 1) bad('最後一位後臺管理者不能改為權限 1');
+        target.permission = num(body.permission);
+      }
+      target.username = username;
+      if (body.tabs) target.tabs = cleanTabs(body.tabs, target.permission);
+      if (body.password) {
+        if (String(body.password).length < 6) bad('密碼至少 6 個字元');
+        target.passwordHash = hashSecret(String(body.password));
+      }
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    if (method === 'POST' && action === 'permission') {
+      if (![1, 9].includes(num(body.permission))) bad('請選擇權限 1 或權限 9');
+      if (target.permission === 9 && num(body.permission) === 1 && admins.length <= 1) {
+        bad('最後一位後臺管理者不能改為權限 1');
+      }
+      target.permission = num(body.permission);
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    if (method === 'POST' && action === 'reset-password') {
+      if (String(body.password || '').length < 6) bad('新密碼至少 6 個字元');
+      target.passwordHash = hashSecret(String(body.password));
+      state.sessions = state.sessions.filter(s => s.userId !== target.id);
+      state.resetRequests = state.resetRequests.filter(r => r.username !== target.username);
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    if (method === 'POST' && action === 'recovery') {
+      const recoveryCode = makeRecoveryCode();
+      target.recoveryHash = hashSecret(recoveryCode.toUpperCase());
+      await save();
+      return sendJson(res, 200, { ok: true, recoveryCode, ...statePayload(me) });
+    }
+    if (method === 'DELETE' && !action) {
+      if (target.id === me.id) bad('不能刪除自己的帳號');
+      if (target.permission === 9 && admins.length <= 1) bad('不能刪除最後一位後臺管理者');
+      state.users = state.users.filter(u => u.id !== id);
+      state.sessions = state.sessions.filter(s => s.userId !== id);
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    throw new HttpError(404, '找不到操作');
+  }
+
+  /* 客戶 / 供應商 / 零件 CRUD（權限 9） */
+  const collections = {
+    customers: ['name', 'phone', 'email', 'address', 'note'],
+    suppliers: ['company', 'companyPhone', 'mobile', 'lineId', 'address', 'contact', 'note'],
+    parts: ['category', 'brand', 'name', 'image', 'brandImage', 'supplierId', 'note']
+  };
+  if (collections[seg]) {
+    const me = requireAdmin(req);
+    const list = state[seg];
+    const pick = src => {
+      const o = {};
+      collections[seg].forEach(f => { o[f] = str(src[f]); });
+      if (seg === 'parts') {
+        o.quantity = num(src.quantity);
+        o.price = num(src.price);
+        o.safetyStock = num(src.safetyStock);
+      }
+      return o;
+    };
+    const validate = o => {
+      if (seg === 'customers' && !o.name) bad('請輸入客戶名稱');
+      if (seg === 'suppliers' && !o.company) bad('請輸入公司名稱');
+      if (seg === 'parts' && !o.name) bad('請輸入零件名稱');
+    };
+    const syncBrandImage = part => {
+      if (!part.brand) return;
+      state.parts.forEach(p => { if (p.brand === part.brand) p.brandImage = part.brandImage; });
+    };
+    if (method === 'POST' && !id) {
+      const o = { id: uid(), ...pick(body), createdAt: now() };
+      validate(o);
+      if (seg === 'parts' && o.brand && !o.brandImage) {
+        const same = state.parts.find(p => p.brand === o.brand && p.brandImage);
+        if (same) o.brandImage = same.brandImage;
+      }
+      list.push(o);
+      if (seg === 'parts') { syncBrandImage(o); moveStock(o, 0, '新增零件', ''); }
+      await save();
+      return sendJson(res, 200, { ok: true, item: o, ...statePayload(me) });
+    }
+    const item = list.find(x => x.id === id);
+    if (!item) throw new HttpError(404, '找不到資料');
+    if (method === 'PUT') {
+      const beforeQty = seg === 'parts' ? num(item.quantity) : 0;
+      Object.assign(item, pick(body));
+      validate(item);
+      if (seg === 'parts') {
+        syncBrandImage(item);
+        if (item.quantity !== beforeQty) moveStock(item, 0, '盤點調整', '');
+      }
+      await save();
+      return sendJson(res, 200, { ok: true, item, ...statePayload(me) });
+    }
+    if (method === 'DELETE') {
+      state[seg] = list.filter(x => x.id !== id);
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    throw new HttpError(404, '找不到操作');
+  }
+
+  /* 進貨（入庫） */
+  if (seg === 'purchases') {
+    const me = requireAdmin(req);
+    if (method === 'POST' && !id) {
+      const norm = normalizeItems(body.items, 'price');
+      const doc = {
+        id: uid(), supplierId: str(body.supplierId),
+        supplierName: (state.suppliers.find(s => s.id === body.supplierId) || {}).company || str(body.supplierName),
+        date: str(body.date) || now().slice(0, 10), note: str(body.note),
+        items: snapshotItems(norm),
+        total: norm.reduce((a, n) => a + n.price * n.quantity, 0), createdAt: now()
+      };
+      applyItemImages(norm);
+      norm.forEach(n => moveStock(n.part, n.quantity, '進貨入庫', doc.id));
+      state.purchases.unshift(doc);
+      await save();
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+    }
+    if (method === 'DELETE' && id) {
+      const doc = state.purchases.find(x => x.id === id);
+      if (!doc) throw new HttpError(404, '找不到進貨單');
+      doc.items.forEach(i => {
+        const p = state.parts.find(x => x.id === i.partId);
+        if (p) moveStock(p, -num(i.quantity), '刪除進貨單', doc.id);
+      });
+      state.purchases = state.purchases.filter(x => x.id !== id);
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    throw new HttpError(404, '找不到操作');
+  }
+
+  /* 銷貨（扣庫存） */
+  if (seg === 'sales') {
+    const me = requireAdmin(req);
+    if (method === 'POST' && !id) {
+      const norm = normalizeItems(body.items, 'price');
+      norm.forEach(n => { if (num(n.part.quantity) < n.quantity) bad(`零件「${n.part.name}」庫存不足`); });
+      const doc = {
+        id: uid(), customerId: str(body.customerId),
+        customerName: (state.customers.find(c => c.id === body.customerId) || {}).name || str(body.customerName),
+        date: str(body.date) || now().slice(0, 10), note: str(body.note),
+        items: snapshotItems(norm),
+        total: norm.reduce((a, n) => a + n.price * n.quantity, 0), createdAt: now()
+      };
+      applyItemImages(norm);
+      norm.forEach(n => moveStock(n.part, -n.quantity, '銷貨出庫', doc.id));
+      state.sales.unshift(doc);
+      await save();
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+    }
+    if (method === 'DELETE' && id) {
+      const doc = state.sales.find(x => x.id === id);
+      if (!doc) throw new HttpError(404, '找不到銷貨單');
+      doc.items.forEach(i => {
+        const p = state.parts.find(x => x.id === i.partId);
+        if (p) moveStock(p, num(i.quantity), '刪除銷貨單', doc.id);
+      });
+      state.sales = state.sales.filter(x => x.id !== id);
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    throw new HttpError(404, '找不到操作');
+  }
+
+  /* 維修工單 */
+  if (seg === 'repairs') {
+    const me = requireAdmin(req);
+    if (method === 'POST' && !id) {
+      const norm = body.items && body.items.length ? normalizeItems(body.items, 'price') : [];
+      norm.forEach(n => { if (num(n.part.quantity) < n.quantity) bad(`零件「${n.part.name}」庫存不足`); });
+      const doc = {
+        id: uid(), number: repairNumber(),
+        customerId: str(body.customerId),
+        customerName: (state.customers.find(c => c.id === body.customerId) || {}).name || str(body.customerName),
+        phone: str(body.phone), device: str(body.device), issue: str(body.issue),
+        accessories: str(body.accessories), status: str(body.status) || '收件',
+        dueDate: str(body.dueDate), labor: num(body.labor), deposit: num(body.deposit),
+        paid: num(body.paid), note: str(body.note),
+        items: snapshotItems(norm), createdAt: now(), updatedAt: now()
+      };
+      if (!doc.customerName) bad('請選擇或輸入客戶');
+      doc.total = repairTotal(doc);
+      applyItemImages(norm);
+      norm.forEach(n => moveStock(n.part, -n.quantity, '維修用料', doc.number));
+      state.repairs.unshift(doc);
+      await save();
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+    }
+    const doc = state.repairs.find(x => x.id === id);
+    if (!doc) throw new HttpError(404, '找不到維修工單');
+    if (method === 'PUT') {
+      if (body.number && body.number !== doc.number) bad('維修單號不能編輯');
+      ['customerName', 'phone', 'device', 'issue', 'accessories', 'status', 'dueDate', 'note']
+        .forEach(f => { if (body[f] != null) doc[f] = str(body[f]); });
+      ['labor', 'deposit', 'paid'].forEach(f => { if (body[f] != null) doc[f] = num(body[f]); });
+      doc.total = repairTotal(doc);
+      doc.updatedAt = now();
+      await save();
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+    }
+    if (method === 'DELETE') {
+      doc.items.forEach(i => {
+        const p = state.parts.find(x => x.id === i.partId);
+        if (p) moveStock(p, num(i.quantity), '刪除工單退料', doc.number);
+      });
+      state.repairs = state.repairs.filter(x => x.id !== id);
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    throw new HttpError(404, '找不到操作');
+  }
+
+  throw new HttpError(404, '找不到 API');
+}
+
+/* ---------- 靜態檔案 ---------- */
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+function serveStatic(req, res, url) {
+  let file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+  file = path.normalize(file);
+  if (file.startsWith('..')) { res.writeHead(403); return res.end(); }
+  const full = path.join(PUBLIC_DIR, file);
+  fs.readFile(full, (err, data) => {
+    if (err) {
+      // SPA fallback
+      return fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (e2, d2) => {
+        if (e2) { res.writeHead(404); return res.end('Not found'); }
+        res.writeHead(200, { 'Content-Type': MIME['.html'] }); res.end(d2);
+      });
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' });
+    res.end(data);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  try {
+    if (url.pathname === '/healthz') return sendJson(res, 200, { ok: true });
+    if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
+    return serveStatic(req, res, url);
+  } catch (err) {
+    const code = err instanceof HttpError ? err.code : 500;
+    if (code === 500) console.error(err);
+    return sendJson(res, code, { ok: false, error: err.message || '伺服器錯誤' });
+  }
+});
+
+initStorage().then(() => {
+  server.listen(PORT, () => console.log(`電腦維修進銷存系統啟動：http://localhost:${PORT}`));
+}).catch(err => { console.error('啟動失敗', err); process.exit(1); });

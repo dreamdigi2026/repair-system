@@ -1,0 +1,805 @@
+'use strict';
+const TAB_LABELS = {
+  dashboard: '總覽', repairs: '維修工單', customers: '客戶', suppliers: '供應商',
+  parts: '零件庫存', purchases: '進貨', sales: '銷貨', reports: '報表', users: '使用者'
+};
+const ALL_TABS = Object.keys(TAB_LABELS);
+let S = null;          // server state payload
+let currentTab = 'dashboard';
+let searchText = '';
+
+const $ = sel => document.querySelector(sel);
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = n => 'NT$ ' + Math.round(Number(n) || 0).toLocaleString('zh-TW');
+const isAdmin = () => S && S.user && S.user.permission === 9;
+const data = key => (S && S.data && S.data[key]) || [];
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 3200);
+}
+async function api(path, method, body) {
+  const r = await fetch(path, {
+    method: method || 'GET',
+    headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || '操作失敗');
+  return j;
+}
+function applyState(j) {
+  if (j && j.user) {
+    S = j;
+    if (!S.tabs.includes(currentTab)) currentTab = S.tabs[0];
+  }
+}
+async function refresh() {
+  const j = await api('/api/state');
+  if (j.needsSetup) return renderSetup();
+  if (j.needsLogin) return renderLogin();
+  applyState(j);
+  renderApp();
+}
+function thumb(src, cls) {
+  return src ? `<img class="thumb ${cls || ''}" src="${esc(src)}" onclick="lightbox(this.src)" alt="">` : '';
+}
+function lightbox(src) {
+  const d = document.createElement('div');
+  d.className = 'lightbox';
+  d.innerHTML = `<img src="${esc(src)}" alt="">`;
+  d.onclick = () => d.remove();
+  document.body.appendChild(d);
+}
+/* 圖片上傳：縮小後轉 base64，存入隱藏欄位並預覽 */
+function imageField(id, label, current) {
+  return `<label>${label}</label>
+    <input type="file" accept="image/*" onchange="pickImage(this,'${id}')">
+    <input type="hidden" id="${id}" value="${esc(current || '')}">
+    <img id="${id}-preview" class="img-preview" src="${esc(current || '')}"
+      style="display:${current ? 'block' : 'none'}" onclick="lightbox(this.src)" alt="">
+    ${current ? `<button type="button" class="btn secondary small" onclick="clearImage('${id}')">移除圖片</button>` : ''}`;
+}
+function clearImage(id) {
+  document.getElementById(id).value = '';
+  const p = document.getElementById(id + '-preview');
+  p.src = ''; p.style.display = 'none';
+}
+function pickImage(input, id) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    const max = 800;
+    const scale = Math.min(1, max / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/jpeg', 0.82);
+    document.getElementById(id).value = url;
+    const p = document.getElementById(id + '-preview');
+    p.src = url; p.style.display = 'block';
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(file);
+}
+const val = id => { const e = document.getElementById(id); return e ? e.value.trim() : ''; };
+const numVal = id => Number(val(id)) || 0;
+
+/* ---------- modal ---------- */
+function openModal(html) {
+  $('#modal-root').innerHTML =
+    `<div class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal">${html}</div></div>`;
+}
+function closeModal() { $('#modal-root').innerHTML = ''; }
+function modalFoot(saveLabel, onclick) {
+  return `<div class="foot">
+    <button class="btn secondary" onclick="closeModal()">取消</button>
+    <button class="btn" onclick="${onclick}">${saveLabel}</button></div>
+    <div id="modal-error"></div>`;
+}
+function modalError(e) {
+  $('#modal-error').innerHTML = `<div class="error">${esc(e.message)}</div>`;
+}
+async function submitModal(fn, okMsg) {
+  try {
+    const j = await fn();
+    applyState(j);
+    closeModal(); renderApp();
+    if (okMsg) toast(okMsg);
+    return j;
+  } catch (e) { modalError(e); }
+}
+
+/* ---------- 登入 / 首次設定 / 忘記密碼 ---------- */
+function loginShell(inner) {
+  $('#app').innerHTML = `<div class="login-wrap"><div class="login-card">
+    <h1>電腦維修進銷存系統</h1><div class="sub">公開版・請登入後使用</div>${inner}
+    <div class="perm-note">
+      <b>權限 9・後臺管理者</b>：登入後進入管理者頁面，可使用全部功能。<br>
+      <b>權限 1・客戶</b>：登入後進入客戶頁面，只能查看，預設總覽／維修工單／零件庫存。<br>
+      兩種權限登入後都可以自己選擇要顯示的分頁。
+    </div></div></div>`;
+}
+function renderSetup() {
+  loginShell(`
+    <div class="notice">第一次使用：請先建立第一位後臺管理者（權限 9）。</div>
+    <label>使用者帳號</label><input id="su-username" autocomplete="username">
+    <label>使用者密碼（至少 6 個字元）</label>
+    <div class="pwd-row"><input id="su-password" type="password" autocomplete="new-password">
+      <button type="button" onclick="togglePwd('su-password')">顯示</button></div>
+    <div id="login-error"></div>
+    <button class="btn" onclick="doSetup()">建立管理者並登入</button>`);
+}
+async function doSetup() {
+  try {
+    const j = await api('/api/setup', 'POST',
+      { username: val('su-username'), password: val('su-password') });
+    applyState(j); currentTab = 'dashboard'; renderApp();
+    showRecovery(j.recoveryCode, '管理者建立成功');
+  } catch (e) { $('#login-error').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
+}
+function renderLogin(msg) {
+  const remembered = localStorage.getItem('rememberedUsername') || '';
+  loginShell(`
+    ${msg ? `<div class="notice">${esc(msg)}</div>` : ''}
+    <label>帳號</label><input id="li-username" autocomplete="username" value="${esc(remembered)}">
+    <label>密碼</label>
+    <div class="pwd-row"><input id="li-password" type="password" autocomplete="current-password"
+      onkeydown="if(event.key==='Enter')doLogin()">
+      <button type="button" onclick="togglePwd('li-password')">顯示</button></div>
+    <div class="row-between">
+      <label style="margin:0;display:flex;gap:6px;align-items:center">
+        <input type="checkbox" id="li-remember" style="width:auto" ${remembered ? 'checked' : ''}>記住帳號</label>
+      <button class="link" onclick="renderForgot()">忘記密碼</button>
+    </div>
+    <div id="login-error"></div>
+    <button class="btn" onclick="doLogin()">登入</button>`);
+}
+function togglePwd(id) {
+  const e = document.getElementById(id);
+  e.type = e.type === 'password' ? 'text' : 'password';
+}
+async function doLogin() {
+  try {
+    const username = val('li-username');
+    const j = await api('/api/login', 'POST', { username, password: val('li-password') });
+    if ($('#li-remember').checked) localStorage.setItem('rememberedUsername', username);
+    else localStorage.removeItem('rememberedUsername');
+    applyState(j);
+    currentTab = S.tabs.includes('dashboard') ? 'dashboard' : S.tabs[0];
+    renderApp();
+    toast(S.user.permission === 9 ? '已登入後臺管理者頁面' : '已登入客戶頁面');
+  } catch (e) { $('#login-error').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
+}
+function renderForgot() {
+  loginShell(`
+    <h3 style="margin:0 0 6px">忘記密碼</h3>
+    <p style="font-size:14px;color:#5b6b79">可用一次性復原碼重設新密碼，或送出申請請後臺管理者重設。</p>
+    <label>帳號</label><input id="fg-username">
+    <label>復原碼</label><input id="fg-code" placeholder="XXXX-XXXX-XXXX">
+    <label>新密碼（至少 6 個字元）</label>
+    <div class="pwd-row"><input id="fg-password" type="password" autocomplete="new-password">
+      <button type="button" onclick="togglePwd('fg-password')">顯示</button></div>
+    <div id="login-error"></div>
+    <button class="btn" onclick="doForgotReset()">用復原碼重設並登入</button>
+    <button class="btn secondary" onclick="doForgotRequest()">請管理者重設</button>
+    <div class="row-between"><button class="link" onclick="renderLogin()">回到登入</button></div>`);
+}
+async function doForgotReset() {
+  try {
+    const j = await api('/api/forgot/reset', 'POST', {
+      username: val('fg-username'), recoveryCode: val('fg-code'), newPassword: val('fg-password')
+    });
+    applyState(j); currentTab = S.tabs[0]; renderApp();
+    showRecovery(j.recoveryCode, '密碼已重設');
+  } catch (e) { $('#login-error').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
+}
+async function doForgotRequest() {
+  try {
+    const j = await api('/api/forgot/request', 'POST', { username: val('fg-username') });
+    renderLogin(j.message);
+  } catch (e) { $('#login-error').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
+}
+function showRecovery(code, title) {
+  if (!code) return;
+  openModal(`<h3>${esc(title)}</h3>
+    <p>這是你的<b>一次性復原碼</b>，忘記密碼時可用它重設。只顯示這一次，請抄下來保存，不要傳給別人。</p>
+    <div class="notice" style="font-size:20px;text-align:center;letter-spacing:2px">${esc(code)}</div>
+    <div class="foot"><button class="btn" onclick="closeModal()">我已保存</button></div>`);
+}
+async function doLogout() {
+  await api('/api/logout', 'POST', {});
+  S = null; renderLogin('已登出');
+}
+
+/* ---------- 主畫面 ---------- */
+function renderApp() {
+  const permLabel = S.user.permission === 9 ? '權限 9・後臺管理者' : '權限 1・客戶';
+  $('#app').innerHTML = `
+    <header>
+      <div class="title">電腦維修進銷存系統</div>
+      <div class="who"><span>${esc(S.user.username)}（${permLabel}）</span>
+        <button class="btn small" onclick="openTabPicker()">選擇分頁</button>
+        <button class="btn small" onclick="doLogout()">登出</button></div>
+    </header>
+    <nav>${S.tabs.map(t =>
+      `<button class="${t === currentTab ? 'active' : ''}" onclick="goTab('${t}')">${TAB_LABELS[t]}</button>`).join('')}
+    </nav>
+    <main id="main"></main>`;
+  renderTab();
+}
+function goTab(t) { currentTab = t; searchText = ''; renderApp(); }
+function toolbar(title, addButtons) {
+  return `<div class="toolbar"><h2>${title}</h2>
+    <input type="search" placeholder="搜尋…" value="${esc(searchText)}"
+      oninput="searchText=this.value;renderTab(true)">
+    ${isAdmin() ? (addButtons || '') : '<span class="badge">只能查看</span>'}</div>`;
+}
+function matchSearch(obj) {
+  if (!searchText) return true;
+  return JSON.stringify(obj).toLowerCase().includes(searchText.toLowerCase());
+}
+function renderTab(keepFocus) {
+  const el = $('#main');
+  const views = {
+    dashboard: viewDashboard, repairs: viewRepairs, customers: viewCustomers,
+    suppliers: viewSuppliers, parts: viewParts, purchases: viewPurchases,
+    sales: viewSales, reports: viewReports, users: viewUsers
+  };
+  el.innerHTML = (views[currentTab] || viewDashboard)();
+  if (keepFocus) {
+    const s = el.querySelector('input[type=search]');
+    if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
+  }
+}
+function openTabPicker() {
+  openModal(`<h3>選擇要顯示的分頁</h3>
+    <p><small class="hint">勾選後儲存，上方分頁立即依選擇顯示；選擇存在你的帳號，之後登入沿用。至少選一個。</small></p>
+    <div class="check-grid">${ALL_TABS.map(t => `
+      <label><input type="checkbox" class="tab-check" value="${t}" ${S.tabs.includes(t) ? 'checked' : ''}>${TAB_LABELS[t]}</label>`).join('')}
+    </div>
+    <div class="actions" style="margin-top:12px">
+      <button class="btn secondary small" onclick="document.querySelectorAll('.tab-check').forEach(c=>c.checked=true)">全選</button>
+      <button class="btn secondary small" onclick="resetTabChecks()">恢復預設</button>
+    </div>
+    ${modalFoot('儲存', 'saveTabs()')}`);
+}
+function resetTabChecks() {
+  const def = S.user.permission === 9 ? ALL_TABS : ['dashboard', 'repairs', 'parts'];
+  document.querySelectorAll('.tab-check').forEach(c => { c.checked = def.includes(c.value); });
+}
+async function saveTabs() {
+  const tabs = [...document.querySelectorAll('.tab-check:checked')].map(c => c.value);
+  if (!tabs.length) return modalError(new Error('至少選擇一個分頁'));
+  await submitModal(() => api('/api/me/tabs', 'POST', { tabs }), '分頁選擇已儲存');
+}
+
+/* ---------- 總覽 ---------- */
+function viewDashboard() {
+  const st = S.stats || {};
+  const card = (lbl, num) => `<div class="card"><div class="lbl">${lbl}</div><div class="num">${num}</div></div>`;
+  const recent = data('repairs').slice(0, 5);
+  return `<div class="toolbar"><h2>總覽</h2>
+    ${isAdmin() ? `<button class="btn" onclick="openRepairForm()">新增維修工單</button>
+      <button class="btn secondary" onclick="openSupplierForm()">新增供應商</button>
+      <button class="btn secondary" onclick="openPartForm()">新增零件</button>` : '<span class="badge">只能查看</span>'}
+    </div>
+    <div class="cards">
+      ${card('進行中工單', st.activeRepairs ?? '-')}
+      ${card('待取件', st.readyRepairs ?? '-')}
+      ${card('零件種類', st.partCount ?? '-')}
+      ${card('低庫存零件', st.lowStock ?? '-')}
+      ${card('客戶數', st.customerCount ?? '-')}
+      ${card('供應商數', st.supplierCount ?? '-')}
+      ${card('本月銷貨', money(st.monthSales))}
+      ${card('本月維修收入', money(st.monthRepairRevenue))}
+      ${card('本月進貨成本', money(st.monthPurchases))}
+      ${card('應收餘額', money(st.receivable))}
+    </div>
+    <div class="section"><h3>最近維修工單</h3>
+      ${recent.length ? repairTable(recent, true) : '<div class="empty">尚無維修工單</div>'}
+    </div>`;
+}
+
+/* ---------- 維修工單 ---------- */
+const REPAIR_STATUSES = ['收件', '檢測中', '維修中', '待料', '待取件', '已取件', '取消'];
+function repairTotalClient(r) {
+  const partsAmt = (r.items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 0), 0);
+  return Math.round((partsAmt + (Number(r.labor) || 0) + (Number(r.deposit) || 0)) * 1.05);
+}
+function repairTable(list, compact) {
+  return `<table><thead><tr><th>維修單號</th><th>客戶</th><th>設備</th><th>狀態</th>
+    <th>預計完成日</th><th>總金額（含稅金 5%）</th>${compact ? '' : '<th>操作</th>'}</tr></thead>
+    <tbody>${list.map(r => `<tr>
+      <td><b>${esc(r.number)}</b></td><td>${esc(r.customerName)}</td><td>${esc(r.device)}</td>
+      <td><span class="badge">${esc(r.status)}</span></td><td>${esc(r.dueDate)}</td>
+      <td>${money(repairTotalClient(r))}</td>
+      ${compact ? '' : `<td><div class="actions">
+        <button class="btn secondary small" onclick="viewRepair('${r.id}')">明細</button>
+        ${isAdmin() ? `<button class="btn secondary small" onclick="openRepairEdit('${r.id}')">編輯</button>
+        <button class="btn danger small" onclick="deleteDoc('repairs','${r.id}','確定刪除此工單？用料會退回庫存。')">刪除</button>` : ''}
+      </div></td>`}
+    </tr>`).join('')}</tbody></table>`;
+}
+function viewRepairs() {
+  const list = data('repairs').filter(matchSearch);
+  return toolbar('維修工單', `<button class="btn" onclick="openRepairForm()">新增維修工單</button>`) +
+    (list.length ? repairTable(list) : '<div class="empty">尚無維修工單</div>');
+}
+function viewRepair(id) {
+  const r = data('repairs').find(x => x.id === id);
+  if (!r) return;
+  const tax = repairTotalClient(r) - Math.round(repairTotalClient(r) / 1.05);
+  openModal(`<h3>維修工單 ${esc(r.number)}</h3>
+    <p>客戶：${esc(r.customerName)}　電話：${esc(r.phone)}<br>
+    設備：${esc(r.device)}<br>故障描述：${esc(r.issue)}<br>
+    隨附配件：${esc(r.accessories)}<br>
+    狀態：<span class="badge">${esc(r.status)}</span>　預計完成日：${esc(r.dueDate)}<br>
+    備註：${esc(r.note)}</p>
+    <h4>使用零件</h4>
+    ${(r.items || []).length ? `<table><thead><tr><th>圖片</th><th>零件</th><th>數量</th><th>金額</th></tr></thead>
+      <tbody>${r.items.map(i => `<tr><td>${thumb(i.image)}</td><td>${esc(i.brand)} ${esc(i.name)}</td>
+      <td>${i.quantity}</td><td>${money(i.price * i.quantity)}</td></tr>`).join('')}</tbody></table>`
+      : '<p>未使用零件</p>'}
+    <p>工資：${money(r.labor)}　訂金：${money(r.deposit)}　稅金 5%：${money(tax)}<br>
+    已收：${money(r.paid)}　未收餘額：${money(Math.max(0, repairTotalClient(r) - (Number(r.paid) || 0)))}</p>
+    <div class="total-box"><span>總金額（含稅金 5%）</span><span class="amt">${money(repairTotalClient(r))}</span></div>
+    <div class="foot"><button class="btn secondary" onclick="copyRepair('${r.id}')">複製工單摘要</button>
+    <button class="btn" onclick="closeModal()">關閉</button></div>`);
+}
+function copyRepair(id) {
+  const r = data('repairs').find(x => x.id === id);
+  const text = `維修單號：${r.number}\n客戶：${r.customerName}\n設備：${r.device}\n狀態：${r.status}\n總金額（含稅金 5%）：${money(repairTotalClient(r))}`;
+  navigator.clipboard && navigator.clipboard.writeText(text);
+  toast('工單摘要已複製');
+}
+/* 明細零件列（工單/進貨/銷貨共用） */
+let itemRowSeq = 0;
+function itemRowHtml(priceLabel) {
+  const n = ++itemRowSeq;
+  const options = data('parts').map(p =>
+    `<option value="${p.id}">${esc(p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）</option>`).join('');
+  return `<div class="item-row" id="item-row-${n}">
+    <div class="grid">
+      <div><label>從零件庫存選零件</label>
+        <select id="item-part-${n}" onchange="onItemPartChange(${n})">
+          <option value="">請選擇零件</option>${options}</select></div>
+      <div><label>數量</label><input id="item-qty-${n}" type="number" min="1" value="1" oninput="updateRepairTotal()"></div>
+      <div><label>${priceLabel}</label><input id="item-price-${n}" type="number" min="0" oninput="updateRepairTotal()"></div>
+      <button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>
+    </div>
+    <div class="part-info" id="item-info-${n}"></div>
+    ${imageField('item-image-' + n, '零件圖片上傳與預覽', '')}
+  </div>`;
+}
+function onItemPartChange(n) {
+  const p = data('parts').find(x => x.id === val('item-part-' + n));
+  const info = document.getElementById('item-info-' + n);
+  if (!p) { info.innerHTML = ''; return; }
+  document.getElementById('item-price-' + n).value = p.price;
+  info.innerHTML = `${thumb(p.image)}<span>庫存名稱：${esc(p.name)}　庫存數量：${p.quantity}　庫存金額：${money(p.price)}</span>`;
+  if (p.image) {
+    document.getElementById('item-image-' + n).value = p.image;
+    const prev = document.getElementById('item-image-' + n + '-preview');
+    prev.src = p.image; prev.style.display = 'block';
+  }
+  updateRepairTotal();
+}
+function collectItems() {
+  const items = [];
+  document.querySelectorAll('.item-row').forEach(row => {
+    const n = row.id.replace('item-row-', '');
+    const partId = val('item-part-' + n);
+    if (!partId) return;
+    items.push({
+      partId, quantity: numVal('item-qty-' + n),
+      price: val('item-price-' + n) === '' ? null : numVal('item-price-' + n),
+      image: val('item-image-' + n)
+    });
+  });
+  return items;
+}
+function updateRepairTotal() {
+  const box = document.getElementById('repair-total');
+  if (!box) return;
+  const partsAmt = collectItems().reduce((s, i) => {
+    const p = data('parts').find(x => x.id === i.partId);
+    return s + (i.price == null ? (p ? Number(p.price) : 0) : i.price) * i.quantity;
+  }, 0);
+  const total = Math.round((partsAmt + numVal('rp-labor') + numVal('rp-deposit')) * 1.05);
+  box.textContent = money(total);
+}
+function openRepairForm() {
+  itemRowSeq = 0;
+  const customers = data('customers').map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  openModal(`<h3>新增維修工單</h3>
+    <label>維修單號</label>
+    <input class="readonly" value="dr＋10 位隨機數字（建立時由系統自動產生）" readonly>
+    <small class="hint">維修單號由系統自動產生，不能編輯與刪除。</small>
+    <div class="grid2">
+      <div><label>客戶（從客戶清單選）</label><select id="rp-customer"><option value="">手動輸入</option>${customers}</select></div>
+      <div><label>客戶名稱</label><input id="rp-customerName"></div>
+      <div><label>電話</label><input id="rp-phone"></div>
+      <div><label>設備</label><input id="rp-device" placeholder="例如：ASUS 筆電"></div>
+    </div>
+    <label>故障描述</label><textarea id="rp-issue" rows="2"></textarea>
+    <label>隨附配件</label><input id="rp-accessories" placeholder="例如：充電器、滑鼠">
+    <div id="item-rows">${itemRowHtml('庫存金額（單價）')}</div>
+    <button type="button" class="btn secondary small" style="margin-top:10px"
+      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('庫存金額（單價）'))">＋ 加零件</button>
+    <div class="grid2">
+      <div><label>工資</label><input id="rp-labor" type="number" min="0" value="0" oninput="updateRepairTotal()"></div>
+      <div><label>訂金</label><input id="rp-deposit" type="number" min="0" value="0" oninput="updateRepairTotal()"></div>
+      <div><label>預計完成日</label><input id="rp-dueDate" type="date"></div>
+      <div><label>狀態</label><select id="rp-status">${REPAIR_STATUSES.map(s => `<option>${s}</option>`).join('')}</select></div>
+    </div>
+    <label>備註</label><input id="rp-note">
+    <div class="total-box"><span>總金額（含稅金 5%）</span><span class="amt" id="repair-total">NT$ 0</span></div>
+    ${modalFoot('建立工單', 'saveRepair()')}`);
+}
+async function saveRepair() {
+  const j = await submitModal(() => api('/api/repairs', 'POST', {
+    customerId: val('rp-customer'), customerName: val('rp-customerName'),
+    phone: val('rp-phone'), device: val('rp-device'), issue: val('rp-issue'),
+    accessories: val('rp-accessories'), items: collectItems(),
+    labor: numVal('rp-labor'), deposit: numVal('rp-deposit'),
+    dueDate: val('rp-dueDate'), status: val('rp-status'), note: val('rp-note')
+  }), '維修工單已建立，零件已扣庫存');
+  if (j && j.item) toast('維修單號：' + j.item.number);
+}
+function openRepairEdit(id) {
+  const r = data('repairs').find(x => x.id === id);
+  openModal(`<h3>編輯維修工單</h3>
+    <label>維修單號</label><input class="readonly" value="${esc(r.number)}" readonly>
+    <small class="hint">維修單號不能編輯與刪除。</small>
+    <div class="grid2">
+      <div><label>客戶名稱</label><input id="rp-customerName" value="${esc(r.customerName)}"></div>
+      <div><label>電話</label><input id="rp-phone" value="${esc(r.phone)}"></div>
+      <div><label>設備</label><input id="rp-device" value="${esc(r.device)}"></div>
+      <div><label>狀態</label><select id="rp-status">${REPAIR_STATUSES.map(s =>
+        `<option ${s === r.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+      <div><label>工資</label><input id="rp-labor" type="number" min="0" value="${r.labor}"></div>
+      <div><label>訂金</label><input id="rp-deposit" type="number" min="0" value="${r.deposit}"></div>
+      <div><label>已收金額</label><input id="rp-paid" type="number" min="0" value="${r.paid}"></div>
+      <div><label>預計完成日</label><input id="rp-dueDate" type="date" value="${esc(r.dueDate)}"></div>
+    </div>
+    <label>故障描述</label><textarea id="rp-issue" rows="2">${esc(r.issue)}</textarea>
+    <label>隨附配件</label><input id="rp-accessories" value="${esc(r.accessories)}">
+    <label>備註</label><input id="rp-note" value="${esc(r.note)}">
+    <div class="total-box"><span>總金額（含稅金 5%）</span><span class="amt">${money(repairTotalClient(r))}</span></div>
+    ${modalFoot('儲存', `saveRepairEdit('${id}')`)}`);
+}
+async function saveRepairEdit(id) {
+  await submitModal(() => api('/api/repairs/' + id, 'PUT', {
+    customerName: val('rp-customerName'), phone: val('rp-phone'), device: val('rp-device'),
+    status: val('rp-status'), labor: numVal('rp-labor'), deposit: numVal('rp-deposit'),
+    paid: numVal('rp-paid'), dueDate: val('rp-dueDate'), issue: val('rp-issue'),
+    accessories: val('rp-accessories'), note: val('rp-note')
+  }), '工單已更新');
+}
+async function deleteDoc(seg, id, confirmMsg) {
+  if (!confirm(confirmMsg)) return;
+  try {
+    applyState(await api(`/api/${seg}/${id}`, 'DELETE'));
+    renderApp(); toast('已刪除');
+  } catch (e) { toast(e.message); }
+}
+
+/* ---------- 客戶 ---------- */
+function viewCustomers() {
+  const list = data('customers').filter(matchSearch);
+  return toolbar('客戶', `<button class="btn" onclick="openCustomerForm()">新增客戶</button>`) +
+    (list.length ? `<table><thead><tr><th>名稱</th><th>電話</th><th>Email</th><th>地址</th><th>備註</th><th>操作</th></tr></thead>
+      <tbody>${list.map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td>
+      <td>${esc(c.address)}</td><td>${esc(c.note)}</td>
+      <td>${isAdmin() ? `<div class="actions">
+        <button class="btn secondary small" onclick="openCustomerForm('${c.id}')">編輯</button>
+        <button class="btn danger small" onclick="deleteDoc('customers','${c.id}','確定刪除此客戶？')">刪除</button></div>` : ''}</td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">尚無客戶</div>');
+}
+function openCustomerForm(id) {
+  const c = data('customers').find(x => x.id === id) || {};
+  openModal(`<h3>${id ? '編輯' : '新增'}客戶</h3>
+    <label>客戶名稱</label><input id="cu-name" value="${esc(c.name)}">
+    <div class="grid2">
+      <div><label>電話</label><input id="cu-phone" value="${esc(c.phone)}"></div>
+      <div><label>Email</label><input id="cu-email" value="${esc(c.email)}"></div>
+    </div>
+    <label>地址</label><input id="cu-address" value="${esc(c.address)}">
+    <label>備註</label><input id="cu-note" value="${esc(c.note)}">
+    ${modalFoot('儲存', `saveCustomer('${id || ''}')`)}`);
+}
+async function saveCustomer(id) {
+  const body = { name: val('cu-name'), phone: val('cu-phone'), email: val('cu-email'),
+    address: val('cu-address'), note: val('cu-note') };
+  await submitModal(() => api('/api/customers' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body), '客戶已儲存');
+}
+
+/* ---------- 供應商（獨立分頁） ---------- */
+function viewSuppliers() {
+  const list = data('suppliers').filter(matchSearch);
+  return toolbar('供應商', `<button class="btn" onclick="openSupplierForm()">新增供應商</button>`) +
+    (list.length ? `<table><thead><tr><th>公司名稱</th><th>公司電話</th><th>手機號碼</th><th>Line ID</th><th>公司地址</th><th>聯絡人</th><th>操作</th></tr></thead>
+      <tbody>${list.map(s => `<tr><td><b>${esc(s.company)}</b></td><td>${esc(s.companyPhone)}</td>
+      <td>${s.mobile ? `<a href="tel:${esc(s.mobile)}">${esc(s.mobile)}</a>` : ''}</td>
+      <td>${esc(s.lineId)}</td><td>${esc(s.address)}</td><td>${esc(s.contact)}</td>
+      <td>${isAdmin() ? `<div class="actions">
+        <button class="btn secondary small" onclick="openSupplierForm('${s.id}')">編輯</button>
+        <button class="btn danger small" onclick="deleteDoc('suppliers','${s.id}','確定刪除此供應商？')">刪除</button></div>` : ''}</td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">尚無供應商</div>');
+}
+function openSupplierForm(id) {
+  const s = data('suppliers').find(x => x.id === id) || {};
+  openModal(`<h3>${id ? '編輯' : '新增'}供應商</h3>
+    <label>公司名稱</label><input id="sp-company" value="${esc(s.company)}">
+    <div class="grid2">
+      <div><label>公司電話</label><input id="sp-companyPhone" value="${esc(s.companyPhone)}"></div>
+      <div><label>手機號碼</label><input id="sp-mobile" value="${esc(s.mobile)}"></div>
+      <div><label>Line ID</label><input id="sp-lineId" value="${esc(s.lineId)}"></div>
+      <div><label>聯絡人</label><input id="sp-contact" value="${esc(s.contact)}"></div>
+    </div>
+    <label>公司地址</label><input id="sp-address" value="${esc(s.address)}">
+    <label>備註</label><input id="sp-note" value="${esc(s.note)}">
+    ${modalFoot('儲存', `saveSupplier('${id || ''}')`)}`);
+}
+async function saveSupplier(id) {
+  const body = { company: val('sp-company'), companyPhone: val('sp-companyPhone'),
+    mobile: val('sp-mobile'), lineId: val('sp-lineId'), address: val('sp-address'),
+    contact: val('sp-contact'), note: val('sp-note') };
+  await submitModal(() => api('/api/suppliers' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body), '供應商已儲存');
+}
+
+/* ---------- 零件庫存 ---------- */
+function viewParts() {
+  const list = data('parts').filter(matchSearch);
+  const moves = (S.data.stockMovements || []).slice(-20).reverse();
+  return toolbar('零件庫存', `<button class="btn" onclick="openPartForm()">新增零件</button>`) +
+    (list.length ? `<table><thead><tr><th>圖片</th><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
+      <th>零件數量</th><th>零件單價</th><th>操作</th></tr></thead>
+      <tbody>${list.map(p => `<tr><td>${thumb(p.image)}</td><td>${esc(p.category)}</td>
+      <td>${thumb(p.brandImage, 'sm')}${esc(p.brand)}</td><td><b>${esc(p.name)}</b></td>
+      <td>${p.quantity} ${Number(p.quantity) <= Number(p.safetyStock) ? '<span class="badge warn">低庫存</span>' : ''}</td>
+      <td>${money(p.price)}</td>
+      <td>${isAdmin() ? `<div class="actions">
+        <button class="btn secondary small" onclick="openPartForm('${p.id}')">編輯</button>
+        <button class="btn danger small" onclick="deleteDoc('parts','${p.id}','確定刪除此零件？')">刪除</button></div>` : ''}</td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">尚無零件</div>') +
+    (moves.length ? `<div class="section" style="margin-top:16px"><h3>庫存異動紀錄</h3>
+      <table><thead><tr><th>時間</th><th>零件</th><th>異動</th><th>結存</th><th>原因</th></tr></thead>
+      <tbody>${moves.map(m => `<tr><td>${esc((m.createdAt || '').slice(0, 16).replace('T', ' '))}</td>
+      <td>${esc(m.partName)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${m.balance}</td>
+      <td>${esc(m.reason)}</td></tr>`).join('')}</tbody></table></div>` : '');
+}
+function openPartForm(id) {
+  const p = data('parts').find(x => x.id === id) || {};
+  const brands = [...new Set(data('parts').map(x => x.brand).filter(Boolean))];
+  const suppliers = data('suppliers').map(s =>
+    `<option value="${s.id}" ${p.supplierId === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('');
+  openModal(`<h3>${id ? '編輯' : '新增'}零件</h3>
+    ${imageField('pt-image', '零件圖片上傳與預覽', p.image)}
+    <div class="grid2">
+      <div><label>零件分類</label><input id="pt-category" value="${esc(p.category)}" placeholder="例如：SSD、記憶體"></div>
+      <div><label>廠牌</label><input id="pt-brand" list="brand-list" value="${esc(p.brand)}">
+        <datalist id="brand-list">${brands.map(b => `<option value="${esc(b)}">`).join('')}</datalist></div>
+    </div>
+    ${imageField('pt-brandImage', '廠牌圖片上傳與預覽（同廠牌共用 Logo）', p.brandImage)}
+    <label>零件名稱</label><input id="pt-name" value="${esc(p.name)}">
+    <div class="grid2">
+      <div><label>零件數量</label><input id="pt-quantity" type="number" value="${p.quantity ?? 0}"></div>
+      <div><label>零件單價</label><input id="pt-price" type="number" min="0" value="${p.price ?? 0}"></div>
+      <div><label>安全庫存</label><input id="pt-safetyStock" type="number" min="0" value="${p.safetyStock ?? 0}"></div>
+      <div><label>供應商</label><select id="pt-supplierId"><option value="">未指定</option>${suppliers}</select></div>
+    </div>
+    ${!data('suppliers').length ? '<small class="hint">尚無供應商，可先到「供應商」分頁新增。</small>' : ''}
+    <label>備註</label><input id="pt-note" value="${esc(p.note)}">
+    ${modalFoot('儲存', `savePart('${id || ''}')`)}`);
+}
+async function savePart(id) {
+  const body = { image: val('pt-image'), category: val('pt-category'), brand: val('pt-brand'),
+    brandImage: val('pt-brandImage'), name: val('pt-name'), quantity: numVal('pt-quantity'),
+    price: numVal('pt-price'), safetyStock: numVal('pt-safetyStock'),
+    supplierId: val('pt-supplierId'), note: val('pt-note') };
+  await submitModal(() => api('/api/parts' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body), '零件已儲存');
+}
+
+/* ---------- 進貨 / 銷貨 ---------- */
+function docTable(list, seg, partyLabel, partyField) {
+  return `<table><thead><tr><th>日期</th><th>${partyLabel}</th><th>明細</th><th>總金額</th><th>操作</th></tr></thead>
+    <tbody>${list.map(d => `<tr><td>${esc(d.date)}</td><td>${esc(d[partyField])}</td>
+    <td>${(d.items || []).map(i => `${thumb(i.image, 'sm')}${esc(i.brand)} ${esc(i.name)} × ${i.quantity}`).join('<br>')}</td>
+    <td>${money(d.total)}</td>
+    <td>${isAdmin() ? `<button class="btn danger small"
+      onclick="deleteDoc('${seg}','${d.id}','確定刪除？庫存會還原。')">刪除</button>` : ''}</td></tr>`).join('')}
+    </tbody></table>`;
+}
+function viewPurchases() {
+  const list = data('purchases').filter(matchSearch);
+  return toolbar('進貨', `<button class="btn" onclick="openPurchaseForm()">新增進貨單</button>`) +
+    (list.length ? docTable(list, 'purchases', '供應商', 'supplierName') : '<div class="empty">尚無進貨單</div>');
+}
+function openPurchaseForm() {
+  itemRowSeq = 0;
+  const suppliers = data('suppliers').map(s => `<option value="${s.id}">${esc(s.company)}</option>`).join('');
+  openModal(`<h3>新增進貨單</h3>
+    <div class="grid2">
+      <div><label>供應商</label><select id="pu-supplier"><option value="">未指定</option>${suppliers}</select></div>
+      <div><label>日期</label><input id="pu-date" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
+    </div>
+    ${!data('suppliers').length ? '<small class="hint">尚無供應商，可先到「供應商」分頁新增。</small>' : ''}
+    <label>進貨明細（零件可上傳圖片與預覽）</label>
+    <div id="item-rows">${itemRowHtml('進貨單價')}</div>
+    <button type="button" class="btn secondary small" style="margin-top:10px"
+      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('進貨單價'))">＋ 加零件</button>
+    <label>備註</label><input id="pu-note">
+    ${modalFoot('建立進貨單', 'savePurchase()')}`);
+}
+async function savePurchase() {
+  await submitModal(() => api('/api/purchases', 'POST', {
+    supplierId: val('pu-supplier'), date: val('pu-date'),
+    items: collectItems(), note: val('pu-note')
+  }), '進貨單已建立，零件已入庫');
+}
+function viewSales() {
+  const list = data('sales').filter(matchSearch);
+  return toolbar('銷貨', `<button class="btn" onclick="openSaleForm()">新增銷貨單</button>`) +
+    (list.length ? docTable(list, 'sales', '客戶', 'customerName') : '<div class="empty">尚無銷貨單</div>');
+}
+function openSaleForm() {
+  itemRowSeq = 0;
+  const customers = data('customers').map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  openModal(`<h3>新增銷貨單</h3>
+    <div class="grid2">
+      <div><label>客戶</label><select id="sa-customer"><option value="">未指定</option>${customers}</select></div>
+      <div><label>日期</label><input id="sa-date" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
+    </div>
+    <label>銷貨明細（零件可上傳圖片與預覽）</label>
+    <div id="item-rows">${itemRowHtml('銷貨單價')}</div>
+    <button type="button" class="btn secondary small" style="margin-top:10px"
+      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('銷貨單價'))">＋ 加零件</button>
+    <label>備註</label><input id="sa-note">
+    ${modalFoot('建立銷貨單', 'saveSale()')}`);
+}
+async function saveSale() {
+  await submitModal(() => api('/api/sales', 'POST', {
+    customerId: val('sa-customer'), date: val('sa-date'),
+    items: collectItems(), note: val('sa-note')
+  }), '銷貨單已建立，零件已扣庫存');
+}
+
+/* ---------- 報表 ---------- */
+function viewReports() {
+  const r = S.report || { months: [], topParts: [] };
+  const st = S.stats || {};
+  const card = (lbl, num) => `<div class="card"><div class="lbl">${lbl}</div><div class="num">${num}</div></div>`;
+  return `<div class="toolbar"><h2>報表</h2>
+    <button class="btn secondary" onclick="exportCsv()">匯出 CSV</button></div>
+    <div class="cards">
+      ${card('銷貨總額', money(r.totalSales))}
+      ${card('維修總額（含稅）', money(r.totalRepairs))}
+      ${card('進貨總成本', money(r.totalPurchases))}
+      ${card('應收餘額', money(st.receivable))}
+    </div>
+    <div class="section"><h3>每月營收</h3>
+      ${r.months.length ? `<table><thead><tr><th>月份</th><th>銷貨</th><th>維修收入</th><th>進貨成本</th></tr></thead>
+      <tbody>${r.months.map(m => `<tr><td>${esc(m.month)}</td><td>${money(m.sales)}</td>
+      <td>${money(m.repairs)}</td><td>${money(m.purchases)}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty">尚無資料</div>'}
+    </div>
+    <div class="section"><h3>熱銷零件</h3>
+      ${r.topParts.length ? `<table><thead><tr><th>零件</th><th>使用／銷售數量</th></tr></thead>
+      <tbody>${r.topParts.map(p => `<tr><td>${esc(p.name)}</td><td>${p.quantity}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty">尚無資料</div>'}
+    </div>`;
+}
+function exportCsv() {
+  const rows = [['類型', '日期', '對象', '金額']];
+  data('sales').forEach(s => rows.push(['銷貨', s.date, s.customerName, s.total]));
+  data('purchases').forEach(s => rows.push(['進貨', s.date, s.supplierName, s.total]));
+  data('repairs').forEach(s => rows.push(['維修', (s.createdAt || '').slice(0, 10), s.customerName, repairTotalClient(s)]));
+  const csv = '﻿' + rows.map(r => r.map(c => `"${String(c == null ? '' : c).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.download = '進銷存報表.csv'; a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/* ---------- 使用者 ---------- */
+let permFilter = 0;
+function viewUsers() {
+  let list = data('users').filter(matchSearch);
+  if (permFilter) list = list.filter(u => u.permission === permFilter);
+  const requests = S.data.resetRequests || [];
+  return `<div class="toolbar"><h2>使用者</h2>
+    <select style="max-width:160px" onchange="permFilter=Number(this.value);renderTab()">
+      <option value="0" ${permFilter === 0 ? 'selected' : ''}>全部權限</option>
+      <option value="1" ${permFilter === 1 ? 'selected' : ''}>權限 1・客戶</option>
+      <option value="9" ${permFilter === 9 ? 'selected' : ''}>權限 9・後臺管理者</option>
+    </select>
+    ${isAdmin() ? `<button class="btn" onclick="openUserForm(null,1)">新增權限 1 使用者</button>
+    <button class="btn" onclick="openUserForm(null,9)">新增權限 9 使用者</button>` : '<span class="badge">只能查看</span>'}
+    </div>
+    ${requests.length && isAdmin() ? `<div class="section"><h3>忘記密碼申請</h3>
+      ${requests.map(r => `<p>${esc(r.username)}（${esc((r.createdAt || '').slice(0, 16).replace('T', ' '))}）
+      <button class="btn secondary small" onclick="resetUserPasswordByName('${esc(r.username)}')">重設密碼</button></p>`).join('')}
+      </div>` : ''}
+    ${list.length ? `<table><thead><tr><th>帳號</th><th>權限</th><th>選擇的分頁</th><th>建立時間</th><th>操作</th></tr></thead>
+    <tbody>${list.map(u => `<tr><td><b>${esc(u.username)}</b></td>
+      <td><span class="badge">${u.permission === 9 ? '權限 9・後臺管理者' : '權限 1・客戶'}</span></td>
+      <td>${(u.tabs || []).map(t => TAB_LABELS[t]).join('、')}</td>
+      <td>${esc((u.createdAt || '').slice(0, 10))}</td>
+      <td>${isAdmin() ? `<div class="actions">
+        <button class="btn secondary small" onclick="switchPermission('${u.id}',${u.permission === 9 ? 1 : 9})">改為權限 ${u.permission === 9 ? 1 : 9}</button>
+        <button class="btn secondary small" onclick="openUserForm('${u.id}')">編輯</button>
+        <button class="btn secondary small" onclick="resetUserPassword('${u.id}','${esc(u.username)}')">重設密碼</button>
+        <button class="btn secondary small" onclick="regenRecovery('${u.id}','${esc(u.username)}')">復原碼</button>
+        <button class="btn danger small" onclick="deleteDoc('users','${u.id}','確定刪除此使用者？')">刪除</button>
+      </div>` : ''}</td></tr>`).join('')}</tbody></table>`
+    : '<div class="empty">尚無使用者</div>'}`;
+}
+let selectedPermission = null;
+function permissionCards(current) {
+  selectedPermission = current || null;
+  const card = (p, title, desc) => `
+    <button type="button" class="radio-card ${selectedPermission === p ? 'selected' : ''}"
+      id="perm-card-${p}" onclick="pickPermission(${p})"><b>${title}</b><span>${desc}</span></button>`;
+  return `<label>啟用權限（點選）</label><div class="radio-cards">
+    ${card(1, '權限 1・客戶', '只能查看，預設總覽／維修工單／零件庫存，可自己選擇分頁')}
+    ${card(9, '權限 9・後臺管理者', '可使用全部功能並管理使用者，可自己選擇分頁')}
+    </div>`;
+}
+function pickPermission(p) {
+  selectedPermission = p;
+  [1, 9].forEach(x => document.getElementById('perm-card-' + x)
+    .classList.toggle('selected', x === p));
+}
+function openUserForm(id, presetPermission) {
+  const u = data('users').find(x => x.id === id) || {};
+  openModal(`<h3>${id ? '編輯' : '新增'}使用者</h3>
+    ${permissionCards(id ? u.permission : presetPermission)}
+    <label>使用者帳號</label><input id="us-username" value="${esc(u.username)}">
+    <label>使用者密碼${id ? '（留空不變更）' : '（至少 6 個字元）'}</label>
+    <div class="pwd-row"><input id="us-password" type="password" autocomplete="new-password">
+      <button type="button" onclick="togglePwd('us-password')">顯示</button></div>
+    ${modalFoot(id ? '儲存' : '建立使用者', `saveUser('${id || ''}')`)}`);
+}
+async function saveUser(id) {
+  if (!selectedPermission) return modalError(new Error('請先選擇啟用權限 1 或權限 9'));
+  const body = { username: val('us-username'), password: val('us-password'),
+    permission: selectedPermission };
+  const j = await submitModal(
+    () => api('/api/users' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body), '使用者已儲存');
+  if (j && j.recoveryCode) showRecovery(j.recoveryCode, '使用者建立成功');
+}
+async function switchPermission(id, permission) {
+  try {
+    applyState(await api(`/api/users/${id}/permission`, 'POST', { permission }));
+    renderApp(); toast('權限已改為 ' + permission);
+  } catch (e) { toast(e.message); }
+}
+function resetUserPassword(id, username) {
+  openModal(`<h3>重設密碼：${esc(username)}</h3>
+    <label>新密碼（至少 6 個字元）</label>
+    <div class="pwd-row"><input id="us-newpassword" type="password" autocomplete="new-password">
+      <button type="button" onclick="togglePwd('us-newpassword')">顯示</button></div>
+    ${modalFoot('重設', `doResetUserPassword('${id}')`)}`);
+}
+function resetUserPasswordByName(username) {
+  const u = data('users').find(x => x.username === username);
+  if (u) resetUserPassword(u.id, username);
+}
+async function doResetUserPassword(id) {
+  await submitModal(() => api(`/api/users/${id}/reset-password`, 'POST',
+    { password: val('us-newpassword') }), '密碼已重設');
+}
+async function regenRecovery(id, username) {
+  try {
+    const j = await api(`/api/users/${id}/recovery`, 'POST', {});
+    applyState(j); renderApp();
+    showRecovery(j.recoveryCode, `「${username}」的新復原碼`);
+  } catch (e) { toast(e.message); }
+}
+
+refresh().catch(e => { $('#app').innerHTML = `<div class="login-wrap"><div class="login-card">
+  <div class="error">載入失敗：${esc(e.message)}</div></div></div>`; });
