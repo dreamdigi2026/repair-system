@@ -842,11 +842,24 @@ function viewParts() {
         <button class="btn secondary small" onclick="openPartForm('${p.id}')">編輯</button>
         <button class="btn danger small" onclick="deleteDoc('parts','${p.id}','確定刪除此零件？')">刪除</button></div>` : ''}</td></tr>`).join('')}
       </tbody></table>` : '<div class="empty">尚無零件</div>') +
-    (moves.length ? `<div class="section" style="margin-top:16px"><h3>庫存異動紀錄</h3>
-      <table><thead><tr><th>時間</th><th>零件</th><th>異動</th><th>結存</th><th>原因</th></tr></thead>
+    `<div class="section" style="margin-top:16px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <h3>庫存異動紀錄</h3>
+        ${isAdmin() ? `<button class="btn danger small" onclick="clearStockMovements()" ${moves.length ? '' : 'disabled'}>清除紀錄</button>` : ''}
+      </div>
+      ${moves.length ? `<table><thead><tr><th>時間</th><th>零件</th><th>異動</th><th>結存</th><th>原因</th></tr></thead>
       <tbody>${moves.map(m => `<tr><td>${esc((m.createdAt || '').slice(0, 16).replace('T', ' '))}</td>
       <td>${esc(m.partName)}</td><td>${m.delta > 0 ? '+' : ''}${m.delta}</td><td>${m.balance}</td>
-      <td>${esc(m.reason)}</td></tr>`).join('')}</tbody></table></div>` : '');
+      <td>${esc(m.reason)}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty">無庫存異動紀錄</div>'}
+    </div>`;
+}
+async function clearStockMovements() {
+  if (!confirm('確定清除全部庫存異動紀錄？\n只清除異動紀錄，不會影響零件庫存數量。')) return;
+  try {
+    applyState(await api('/api/stock-movements', 'DELETE'));
+    renderApp(); toast('庫存異動紀錄已清除');
+  } catch (e) { toast(e.message); }
 }
 function openPartForm(id) {
   const p = data('parts').find(x => x.id === id) || {};

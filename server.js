@@ -617,6 +617,17 @@ async function handleApi(req, res, url) {
     throw new HttpError(404, '找不到操作');
   }
 
+  /* 清除庫存異動紀錄（權限 9；只清除紀錄，不影響零件庫存數量） */
+  if (seg === 'stock-movements') {
+    const me = requireAdmin(req);
+    if (method === 'DELETE' && !id) {
+      state.stockMovements = [];
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    throw new HttpError(404, '找不到操作');
+  }
+
   /* 客戶 / 供應商 / 零件 CRUD（權限 9） */
   const collections = {
     customers: ['name', 'phone', 'email', 'address', 'lineId', 'username', 'company', 'companyPhone', 'note'],
