@@ -6,6 +6,7 @@
  * 圖片以 base64 data URL 存在資料中。
  */
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -95,6 +96,57 @@ function repairNumber() {
   do { n = 'dr' + String(crypto.randomInt(0, 10000000000)).padStart(10, '0'); }
   while (state.repairs.some(r => r.number === n));
   return n;
+}
+/* 新增維修單 LINE 通知：需同時設定 LINE_CHANNEL_ACCESS_TOKEN 與
+ * LINE_NOTIFY_USER_ID（在 Render Environment 設定，勿寫入程式碼或貼聊天）。
+ * 未設定或發送失敗只記錄 log，不影響維修單建立。 */
+function notifyLineNewRepair(doc) {
+  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+  const userId = process.env.LINE_NOTIFY_USER_ID;
+  if (!token || !userId) {
+    console.log('LINE 通知未設定（缺 LINE_CHANNEL_ACCESS_TOKEN 或 LINE_NOTIFY_USER_ID），略過推播：' + doc.number);
+    return;
+  }
+  const lines = ['🔧 新維修單通知'];
+  const add = (label, value) => { if (str(value)) lines.push(label + '：' + str(value)); };
+  add('維修單號', doc.number);
+  add('帳號', doc.username);
+  add('姓名', doc.customerName);
+  add('送修設備', doc.device);
+  add('機器序號', doc.serialNumber);
+  add('公司名稱', doc.company);
+  add('公司電話', doc.companyPhone);
+  add('預約維修日期', doc.appointmentDate);
+  add('問題主旨', doc.subject);
+  add('維修內容', doc.repairContent);
+  const payload = JSON.stringify({
+    to: userId,
+    messages: [{ type: 'text', text: lines.join('\n').slice(0, 5000) }]
+  });
+  const req = https.request({
+    hostname: 'api.line.me',
+    path: '/v2/bot/message/push',
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(payload),
+      Authorization: 'Bearer ' + token
+    },
+    timeout: 10000
+  }, res => {
+    let body = '';
+    res.on('data', chunk => { body += chunk; });
+    res.on('end', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        console.log('LINE 新維修單通知已推播：' + doc.number);
+      } else {
+        console.error('LINE 新維修單通知失敗（HTTP ' + res.statusCode + '）：' + doc.number + ' ' + body.slice(0, 200));
+      }
+    });
+  });
+  req.on('timeout', () => req.destroy(new Error('LINE API 連線逾時')));
+  req.on('error', err => console.error('LINE 新維修單通知失敗：' + doc.number + ' ' + err.message));
+  req.end(payload);
 }
 function publicUser(u) {
   return { id: u.id, username: u.username, permission: u.permission, tabs: u.tabs, createdAt: u.createdAt };
@@ -664,6 +716,7 @@ async function handleApi(req, res, url) {
         doc.total = repairTotal(doc);
         state.repairs.unshift(doc);
         await save();
+        notifyLineNewRepair(doc);
         return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
       }
       const norm = body.items && body.items.length ? normalizeItems(body.items, 'price') : [];

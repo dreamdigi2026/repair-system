@@ -10,6 +10,7 @@
 - 總覽、維修單管理、維修工單、客戶、供應商（獨立分頁）、零件庫存、進貨、銷貨、報表
 - 維修單管理分頁：新增維修單按鈕與維修單清單（管理者看全部、權限 1 客戶只看自己的，可點明細看全部欄位與截圖）；權限 1 與 9 都可自己選擇顯示，權限 1 預設顯示總覽／維修單管理／維修工單／零件庫存
 - 新增維修單：帳號（客戶自動帶入唯讀，管理者可填客戶帳號或選客戶帶入）、姓名、送修設備、機器序號、地址、電子信箱、公司名稱、公司電話、預約維修日期、問題主旨、維修內容、問題截圖上傳與預覽（最多 6 張）；權限 1 客戶可新增自己的維修單且只看得到自己的，管理者看得到全部欄位與截圖
+- 新增維修單 LINE 通知：設定 `LINE_CHANNEL_ACCESS_TOKEN` 與 `LINE_NOTIFY_USER_ID` 後，客戶或管理者新增維修單成功時，系統以 LINE Messaging API 推播「🔧 新維修單通知」給管理者（維修單號、帳號、姓名、送修設備、機器序號、公司名稱、公司電話、預約維修日期、問題主旨、維修內容，只列有填欄位）；未設定或推播失敗不影響維修單建立，只在伺服器 log 記錄
 - 維修單號 `dr` 開頭加 10 位隨機數字，系統自動產生、唯讀
 - 工單可從零件庫存選零件（名稱／數量／金額／預覽圖），建立時扣庫存
 - 總金額 =（零件金額＋工資＋訂金）× 1.05（含稅金 5%，四捨五入整數），不顯示拆分、無預估費用
@@ -41,6 +42,10 @@
 3. 在環境變數（Environment Variables）設定：
    - `DATABASE_URL` = 第 1 步複製的 Neon Connection string
    - `NODE_ENV` = `production`（用 Blueprint 時已自動設定）
+   - （選填，新增維修單 LINE 通知）在 Render 服務的 **Environment** 頁面另外新增：
+     - `LINE_CHANNEL_ACCESS_TOKEN` = LINE 官方帳號 Messaging API 的 Channel Access Token
+     - `LINE_NOTIFY_USER_ID` = 要接收通知的管理者 LINE User ID（接收者須先加官方帳號好友）
+     - 兩者都設定才會推播；Token 等同密碼，只填在 Render Environment，不要貼在聊天、不要寫入程式碼或 GitHub
 4. 按 Deploy，等待部署完成，會得到公開網址（例如 `https://repair-system-xxxx.onrender.com`）
 
 ### 4. 第一次使用
@@ -56,6 +61,8 @@
 | `DATABASE_URL` | Neon Postgres 連線字串（部署必填；未設定時改用本機 `data.json`，僅供測試） |
 | `NODE_ENV` | 設 `production` 時 session cookie 加上 Secure |
 | `PORT` | Render 自動提供，本機預設 3000 |
+| `LINE_CHANNEL_ACCESS_TOKEN` | （選填）LINE Messaging API Channel Access Token，在 Render Environment 設定，勿貼聊天或寫入程式碼 |
+| `LINE_NOTIFY_USER_ID` | （選填）接收新維修單通知的管理者 LINE User ID；與上列 Token 都設定才推播 |
 
 ## 本機測試
 
