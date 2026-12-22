@@ -11,6 +11,7 @@ let currentTab = 'dashboard';
 let searchText = '';
 let partCategoryFilter = '';
 let partSupplierFilter = '';
+let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
 
 const $ = sel => document.querySelector(sel);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g,
@@ -373,12 +374,29 @@ function formatLoginTime(value) {
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
   }).format(date);
 }
+function changeSettingsSection(value) {
+  settingsSection = value === 'ip' ? 'ip' : 'general';
+  const select = $('#settings-section-select');
+  const general = $('#settings-general-section');
+  const ip = $('#settings-ip-section');
+  if (select) select.value = settingsSection;
+  if (general) general.hidden = settingsSection !== 'general';
+  if (ip) ip.hidden = settingsSection !== 'ip';
+}
 function viewSettings() {
   if (!isAdmin()) return '<div class="empty">權限 1 客戶不能查看設定</div>';
   const st = (S.data && S.data.settings) || SITE;
   const loginLogs = data('loginLogs');
-  return `<div class="toolbar"><h2>設定</h2></div>
-    <div class="section settings-section">
+  return `<div class="toolbar"><h2>設定</h2>
+      <div class="settings-switcher">
+        <label for="settings-section-select">設定項目</label>
+        <select id="settings-section-select" aria-label="設定項目" onchange="changeSettingsSection(this.value)">
+          <option value="general" ${settingsSection === 'general' ? 'selected' : ''}>一般設定</option>
+          <option value="ip" ${settingsSection === 'ip' ? 'selected' : ''}>IP管理</option>
+        </select>
+      </div>
+    </div>
+    <div class="section settings-section" id="settings-general-section" ${settingsSection === 'general' ? '' : 'hidden'}>
       <h3>一般設定</h3>
       <p><small class="hint">儲存後立即套用：網站名稱顯示在頁面標題、登入頁與主畫面標題，網站說明顯示在標題下方，網站圖示設為 favicon 並顯示在標題旁。</small></p>
       <label>網站名稱</label>
@@ -391,7 +409,7 @@ function viewSettings() {
         <button class="btn" onclick="saveSettings()">儲存設定</button>
       </div>
     </div>
-    <div class="section ip-management-section">
+    <div class="section ip-management-section" id="settings-ip-section" ${settingsSection === 'ip' ? '' : 'hidden'}>
       <div class="section-head">
         <div>
           <h3>IP管理</h3>
