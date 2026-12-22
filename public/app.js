@@ -14,6 +14,7 @@ let partSupplierFilter = '';
 let partsTab = 'filter';          // 零件庫存分頁：categories 分類管理／brands 廠牌管理／filter 零件分類篩選（預設）／movements 庫存異動紀錄
 const CATEGORY_PAGE_SIZE = 10;    // 分類管理清單每頁顯示筆數
 let categoryPage = 1;             // 分類管理目前頁碼
+let categorySearch = '';          // 分類管理分類搜尋（分類名稱）
 const BRAND_PAGE_SIZE = 10;       // 廠牌管理清單每頁顯示筆數
 let brandPage = 1;                // 廠牌管理目前頁碼
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
@@ -339,7 +340,7 @@ function renderApp() {
     <main id="main"></main>`;
   renderTab();
 }
-function goTab(t) { currentTab = t; searchText = ''; partCategoryFilter = ''; partSupplierFilter = ''; ipLoginCountSearch = ''; renderApp(); }
+function goTab(t) { currentTab = t; searchText = ''; partCategoryFilter = ''; partSupplierFilter = ''; ipLoginCountSearch = ''; categorySearch = ''; renderApp(); }
 /* 主選單「設定」下拉式選單：點選一般設定／IP管理直接進入對應子頁面 */
 function toggleSettingsMenu(event) {
   if (event) event.stopPropagation();
@@ -373,7 +374,7 @@ document.addEventListener('click', closeSettingsMenu);
 function goSettings(section) {
   settingsSection = section === 'ip' ? 'ip' : 'general';
   currentTab = 'settings';
-  searchText = ''; partCategoryFilter = ''; partSupplierFilter = ''; ipLoginCountSearch = '';
+  searchText = ''; partCategoryFilter = ''; partSupplierFilter = ''; ipLoginCountSearch = ''; categorySearch = '';
   renderApp();
 }
 function toolbar(title, addButtons) {
@@ -1468,8 +1469,16 @@ function changePartsTab(tab) {
   partsTab = ['categories', 'brands', 'filter', 'movements'].includes(tab) ? tab : 'filter';
   renderTab();
 }
+function filteredOrderedCategories() {
+  const keyword = categorySearch.trim().toLowerCase();
+  const ordered = orderedCategories();
+  if (!keyword) return ordered;
+  // 依分類名稱搜尋（主/子分類皆可），保留原階層 depth 顯示縮排
+  return ordered.filter(({ cat }) =>
+    String(cat.name || '').toLowerCase().includes(keyword));
+}
 function categoryTotalPages() {
-  return Math.max(1, Math.ceil(data('categories').length / CATEGORY_PAGE_SIZE));
+  return Math.max(1, Math.ceil(filteredOrderedCategories().length / CATEGORY_PAGE_SIZE));
 }
 function clampCategoryPage() {
   categoryPage = Math.min(Math.max(1, Number(categoryPage) || 1), categoryTotalPages());
@@ -1481,7 +1490,7 @@ function changeCategoryPage(page) {
   renderTab();
 }
 function categoryPaginationHtml(totalPages) {
-  if (data('categories').length <= CATEGORY_PAGE_SIZE) return '';
+  if (filteredOrderedCategories().length <= CATEGORY_PAGE_SIZE) return '';
   const pageButtons = Array.from({ length: totalPages }, (_, index) => {
     const page = index + 1;
     const active = page === categoryPage;
@@ -1564,7 +1573,7 @@ function viewParts() {
   const moves = (S.data.stockMovements || []).slice(-20).reverse();
   const totalCategoryPages = categoryTotalPages();
   clampCategoryPage();
-  const orderedCats = orderedCategories();
+  const orderedCats = filteredOrderedCategories();
   const pagedCategories = orderedCats.slice(
     (categoryPage - 1) * CATEGORY_PAGE_SIZE,
     categoryPage * CATEGORY_PAGE_SIZE);
@@ -1616,10 +1625,18 @@ function viewParts() {
     </div>
     <div id="parts-categories-panel" ${partsTab === 'categories' ? '' : 'hidden'}>
       <div class="section">
-        <h3>分類管理</h3>
-        ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類名稱</th>
+        <div class="category-head">
+          <h3>分類管理</h3>
+          <label class="category-search">分類搜尋
+            <input type="search" placeholder="搜尋分類名稱…" aria-label="分類搜尋"
+              value="${esc(categorySearch)}"
+              oninput="categorySearch=this.value;categoryPage=1;renderTab(true)">
+          </label>
+        </div>
+        ${!categories.length ? '<div class="empty">尚無分類，請按「新增分類」建立</div>'
+          : orderedCats.length ? `<table><thead><tr><th>分類圖片</th><th>分類名稱</th>
           <th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>${categoryPagination}`
-          : '<div class="empty">尚無分類，請按「新增分類」建立</div>'}
+          : '<div class="empty">查無符合的分類</div>'}
       </div>
     </div>
     <div id="parts-brands-panel" ${partsTab === 'brands' ? '' : 'hidden'}>
@@ -1730,7 +1747,7 @@ async function saveCategory(id) {
   if (saved) {
     // 跳到儲存分類在階層清單所在頁（子分類會排在上層分類下方）
     const idx = saved.item
-      ? orderedCategories().findIndex(({ cat }) => cat.id === saved.item.id)
+      ? filteredOrderedCategories().findIndex(({ cat }) => cat.id === saved.item.id)
       : -1;
     categoryPage = idx >= 0
       ? Math.floor(idx / CATEGORY_PAGE_SIZE) + 1 : categoryPage;
