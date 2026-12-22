@@ -17,6 +17,8 @@ let categoryPage = 1;             // 分類管理目前頁碼
 let categorySearch = '';          // 分類管理分類搜尋（分類名稱）
 const BRAND_PAGE_SIZE = 10;       // 廠牌管理清單每頁顯示筆數
 let brandPage = 1;                // 廠牌管理目前頁碼
+const PART_PAGE_SIZE = 10;        // 零件分類篩選清單每頁顯示筆數
+let partPage = 1;                 // 零件分類篩選目前頁碼
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
 let ipManagementTab = 'logs';     // IP管理分頁：logs 登入紀錄（預設）／counts IP登入次數／stats IP流量統計／blocked IP封鎖清單
 let ipStatsPeriod = 'weekly';     // IP流量統計期間：weekly 每週／monthly 每月／yearly 每年
@@ -1256,7 +1258,11 @@ async function deleteDoc(seg, id, confirmMsg) {
   if (!confirm(confirmMsg)) return;
   try {
     applyState(await api(`/api/${seg}/${id}`, 'DELETE'));
-    if (seg === 'suppliers' && partSupplierFilter === id) partSupplierFilter = '';
+    if (seg === 'suppliers' && partSupplierFilter === id) {
+      partSupplierFilter = ''; partPage = 1;
+    }
+    // 刪除零件後頁碼夾回有效範圍（例如刪掉最後一頁唯一一筆）
+    if (seg === 'parts') clampPartPage();
     renderApp(); toast('已刪除');
   } catch (e) { toast(e.message); }
 }
@@ -1529,12 +1535,9 @@ function brandPaginationHtml(totalPages) {
     <button type="button" onclick="changeBrandPage(${brandPage + 1})" ${brandPage >= totalPages ? 'disabled' : ''}>下一頁</button>
   </nav>`;
 }
-function viewParts() {
-  const categories = data('categories');
-  const brands = data('brands');
-  const suppliers = data('suppliers');
-  const allParts = data('parts');
-  const list = allParts.filter(part => {
+/* 零件分類篩選清單：分類／供應商篩選與搜尋同時生效 */
+function filteredParts() {
+  return data('parts').filter(part => {
     const cat = partCategoryInfo(part);
     const brand = partBrandInfo(part);
     const supplier = partSupplierInfo(part);
@@ -1568,8 +1571,46 @@ function viewParts() {
       supplierCode: supplier ? supplier.companyId : ''
     });
   });
+}
+function partTotalPages() {
+  return Math.max(1, Math.ceil(filteredParts().length / PART_PAGE_SIZE));
+}
+function clampPartPage() {
+  partPage = Math.min(Math.max(1, Number(partPage) || 1), partTotalPages());
+  return partPage;
+}
+function changePartPage(page) {
+  partPage = Number(page) || 1;
+  clampPartPage();
+  renderTab();
+}
+function partPaginationHtml(totalPages, totalCount) {
+  if (totalCount <= PART_PAGE_SIZE) return '';
+  const pageButtons = Array.from({ length: totalPages }, (_, index) => {
+    const page = index + 1;
+    const active = page === partPage;
+    return `<button type="button" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}
+      aria-label="零件分類篩選第 ${page} 頁" onclick="changePartPage(${page})">${page}</button>`;
+  }).join('');
+  return `<nav class="pagination" aria-label="零件分類篩選分頁">
+    <button type="button" onclick="changePartPage(${partPage - 1})" ${partPage <= 1 ? 'disabled' : ''}>上一頁</button>
+    ${pageButtons}
+    <button type="button" onclick="changePartPage(${partPage + 1})" ${partPage >= totalPages ? 'disabled' : ''}>下一頁</button>
+  </nav>`;
+}
+function viewParts() {
+  const categories = data('categories');
+  const brands = data('brands');
+  const suppliers = data('suppliers');
+  const list = filteredParts();
   // 目前篩選/搜尋結果中有任一零件庫存低於 2，才顯示整個庫存警示欄位
   const showStockWarning = list.some(part => (Number(part.quantity) || 0) < 2);
+  const totalPartPages = partTotalPages();
+  clampPartPage();
+  const pagedParts = list.slice(
+    (partPage - 1) * PART_PAGE_SIZE,
+    partPage * PART_PAGE_SIZE);
+  const partPagination = partPaginationHtml(totalPartPages, list.length);
   const moves = (S.data.stockMovements || []).slice(-20).reverse();
   const totalCategoryPages = categoryTotalPages();
   clampCategoryPage();
@@ -1611,7 +1652,7 @@ function viewParts() {
     : '<span class="badge">只能查看</span>';
   return `<div class="toolbar"><h2>零件庫存</h2>
       ${partsTab === 'filter' ? `<input type="search" placeholder="搜尋…" value="${esc(searchText)}"
-        oninput="searchText=this.value;renderTab(true)">` : ''}
+        oninput="searchText=this.value;partPage=1;renderTab(true)">` : ''}
       ${tabButtons}</div>
     <div class="segmented" role="group" aria-label="零件庫存分頁">
       <button class="${partsTab === 'categories' ? 'active' : ''}" aria-pressed="${partsTab === 'categories'}"
@@ -1650,12 +1691,12 @@ function viewParts() {
     <div id="parts-filter-panel" ${partsTab === 'filter' ? '' : 'hidden'}>` +
     `<div class="toolbar">
       <label>零件分類篩選</label>
-      <select style="max-width:280px" onchange="partCategoryFilter=this.value;renderTab()">
+      <select style="max-width:280px" onchange="partCategoryFilter=this.value;partPage=1;renderTab()">
         <option value="" ${!partCategoryFilter ? 'selected' : ''}>全部分類</option>
         ${orderedCategories().map(({ cat: c, depth }) => `<option value="${c.id}" ${partCategoryFilter === c.id ? 'selected' : ''}>${esc(categoryIndentLabel(c.name, depth))}</option>`).join('')}
       </select>
       <label>供應商分類篩選</label>
-      <select style="max-width:280px" onchange="partSupplierFilter=this.value;renderTab()">
+      <select style="max-width:280px" onchange="partSupplierFilter=this.value;partPage=1;renderTab()">
         <option value="" ${!partSupplierFilter ? 'selected' : ''}>全部供應商</option>
         ${suppliers.map(s => `<option value="${s.id}" ${partSupplierFilter === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('')}
       </select>
@@ -1663,7 +1704,7 @@ function viewParts() {
     (list.length ? `<div class="table-wrap"><table><thead><tr><th>零件圖示</th><th>零件分類</th><th>子分類</th>
       <th>廠牌圖示</th><th>廠牌名稱</th><th>零件名稱</th>
       <th>供應商名稱</th><th>零件單價</th>${showStockWarning ? '<th>庫存警示</th>' : ''}<th>操作</th></tr></thead>
-      <tbody>${list.map(part => {
+      <tbody>${pagedParts.map(part => {
         const brand = partBrandInfo(part);
         const supplier = partSupplierInfo(part);
         const { main, child, legacy } = partCategorySelection(part);
@@ -1680,7 +1721,7 @@ function viewParts() {
         <button class="btn secondary small" onclick="openPartForm('${part.id}')">編輯</button>
         <button class="btn danger small" onclick="deleteDoc('parts','${part.id}','確定刪除此零件？')">刪除</button></div>` : ''}</td></tr>`;
       }).join('')}
-      </tbody></table></div>` : '<div class="empty">尚無零件</div>') +
+      </tbody></table></div>${partPagination}` : '<div class="empty">尚無零件</div>') +
     `</div>
     <div id="parts-movements-panel" ${partsTab === 'movements' ? '' : 'hidden'}>
     <div class="section">
@@ -1762,7 +1803,7 @@ async function deleteCategory(id, name) {
   if (!confirm(`確定刪除分類「${name}」？\n若有子分類或零件使用此分類，系統會阻止刪除。`)) return;
   try {
     applyState(await api('/api/categories/' + id, 'DELETE'));
-    if (partCategoryFilter === id) partCategoryFilter = '';
+    if (partCategoryFilter === id) { partCategoryFilter = ''; partPage = 1; }
     clampCategoryPage();
     renderApp(); toast('分類已刪除');
   } catch (e) { toast(e.message); }
@@ -1936,7 +1977,21 @@ async function savePart(id) {
     name: val('pt-name'),
     price: numVal('pt-price'), safetyStock: numVal('pt-safetyStock'),
     supplierId: val('pt-supplierId'), note: val('pt-note') };
-  await submitModal(() => api('/api/parts' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body), '零件已儲存');
+  const saved = await submitModal(
+    () => api('/api/parts' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body),
+    '零件已儲存');
+  if (saved) {
+    // 新增零件跳到其所在頁；若目前篩選/搜尋看不到新零件，先清除篩選再跳頁
+    let idx = saved.item
+      ? filteredParts().findIndex(part => part.id === saved.item.id) : -1;
+    if (!id && idx < 0 && saved.item) {
+      searchText = ''; partCategoryFilter = ''; partSupplierFilter = '';
+      idx = filteredParts().findIndex(part => part.id === saved.item.id);
+    }
+    partPage = idx >= 0 ? Math.floor(idx / PART_PAGE_SIZE) + 1 : partPage;
+    clampPartPage();
+    renderTab();
+  }
 }
 
 /* ---------- 進貨 / 銷貨 ---------- */
