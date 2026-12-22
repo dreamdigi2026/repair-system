@@ -12,6 +12,8 @@ let searchText = '';
 let partCategoryFilter = '';
 let partSupplierFilter = '';
 let partsTab = 'filter';          // 零件庫存分頁：categories 分類管理／brands 廠牌管理／filter 零件分類篩選（預設）／movements 庫存異動紀錄
+const CATEGORY_PAGE_SIZE = 10;    // 分類管理清單每頁顯示筆數
+let categoryPage = 1;             // 分類管理目前頁碼
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
 let ipManagementTab = 'logs';     // IP管理分頁：logs 登入紀錄（預設）／counts IP登入次數／stats IP流量統計／blocked IP封鎖清單
 let ipStatsPeriod = 'weekly';     // IP流量統計期間：weekly 每週／monthly 每月／yearly 每年
@@ -1371,6 +1373,32 @@ function changePartsTab(tab) {
   partsTab = ['categories', 'brands', 'filter', 'movements'].includes(tab) ? tab : 'filter';
   renderTab();
 }
+function categoryTotalPages() {
+  return Math.max(1, Math.ceil(data('categories').length / CATEGORY_PAGE_SIZE));
+}
+function clampCategoryPage() {
+  categoryPage = Math.min(Math.max(1, Number(categoryPage) || 1), categoryTotalPages());
+  return categoryPage;
+}
+function changeCategoryPage(page) {
+  categoryPage = Number(page) || 1;
+  clampCategoryPage();
+  renderTab();
+}
+function categoryPaginationHtml(totalPages) {
+  if (data('categories').length <= CATEGORY_PAGE_SIZE) return '';
+  const pageButtons = Array.from({ length: totalPages }, (_, index) => {
+    const page = index + 1;
+    const active = page === categoryPage;
+    return `<button type="button" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}
+      aria-label="分類管理第 ${page} 頁" onclick="changeCategoryPage(${page})">${page}</button>`;
+  }).join('');
+  return `<nav class="pagination" aria-label="分類管理分頁">
+    <button type="button" onclick="changeCategoryPage(${categoryPage - 1})" ${categoryPage <= 1 ? 'disabled' : ''}>上一頁</button>
+    ${pageButtons}
+    <button type="button" onclick="changeCategoryPage(${categoryPage + 1})" ${categoryPage >= totalPages ? 'disabled' : ''}>下一頁</button>
+  </nav>`;
+}
 function viewParts() {
   const categories = data('categories');
   const brands = data('brands');
@@ -1400,7 +1428,13 @@ function viewParts() {
   // 目前篩選/搜尋結果中有任一零件庫存低於 2，才顯示整個庫存警示欄位
   const showStockWarning = list.some(part => (Number(part.quantity) || 0) < 2);
   const moves = (S.data.stockMovements || []).slice(-20).reverse();
-  const categoryRows = categories.map(c => {
+  const totalCategoryPages = categoryTotalPages();
+  clampCategoryPage();
+  const pagedCategories = categories.slice(
+    (categoryPage - 1) * CATEGORY_PAGE_SIZE,
+    categoryPage * CATEGORY_PAGE_SIZE);
+  const categoryPagination = categoryPaginationHtml(totalCategoryPages);
+  const categoryRows = pagedCategories.map(c => {
     return `<tr><td>${thumb(c.image)}</td><td>${esc(c.categoryId)}</td>
       <td><b>${esc(c.name)}</b></td>
       <td>${isAdmin() ? `<div class="actions">
@@ -1441,7 +1475,7 @@ function viewParts() {
       <div class="section">
         <h3>分類管理</h3>
         ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類ID</th><th>分類名稱</th>
-          <th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>`
+          <th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>${categoryPagination}`
           : '<div class="empty">尚無分類，請按「新增分類」建立</div>'}
       </div>
     </div>
@@ -1521,15 +1555,22 @@ function openCategoryForm(id) {
 async function saveCategory(id) {
   const body = { name: val('cat-name'), image: val('cat-image') };
   if (!body.name) return modalError(new Error('請輸入分類名稱'));
-  await submitModal(
+  const saved = await submitModal(
     () => api('/api/categories' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body),
     '分類已儲存');
+  if (saved) {
+    // 新增分類後跳到最後一頁顯示新分類；編輯則維持目前頁並確保不超出範圍
+    categoryPage = id ? categoryPage : categoryTotalPages();
+    clampCategoryPage();
+    renderTab();
+  }
 }
 async function deleteCategory(id, name) {
   if (!confirm(`確定刪除分類「${name}」？\n若有零件使用此分類，系統會阻止刪除。`)) return;
   try {
     applyState(await api('/api/categories/' + id, 'DELETE'));
     if (partCategoryFilter === id) partCategoryFilter = '';
+    clampCategoryPage();
     renderApp(); toast('分類已刪除');
   } catch (e) { toast(e.message); }
 }

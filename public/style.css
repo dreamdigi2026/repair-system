@@ -42,6 +42,12 @@ header .site-desc{font-size:12px;opacity:.85;margin-top:2px;word-break:break-wor
 .segmented{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
 .segmented button{border:0;background:#eef2f6;border-radius:999px;padding:8px 16px;color:#1c2733}
 .segmented button.active{background:#1668c4;color:#fff}
+/* 數字分頁（分類管理每頁 10 筆） */
+.pagination{display:flex;justify-content:center;align-items:center;gap:6px;flex-wrap:wrap;margin-top:14px}
+.pagination button{border:1px solid #c9d3dc;background:#fff;color:#1c2733;border-radius:8px;min-width:38px;padding:7px 11px}
+.pagination button:hover:not(:disabled){background:#eef5fd}
+.pagination button.active{background:#1668c4;border-color:#1668c4;color:#fff;font-weight:700}
+.pagination button:disabled{opacity:.45;cursor:not-allowed}
 .ip-count-toolbar{display:flex;margin-bottom:6px}
 .ip-count-search{max-width:320px}
 .ip-login-counts .table-wrap table.ip-count-table{min-width:720px}
