@@ -461,7 +461,8 @@ function copyRepair(id) {
 /* 明細零件列（工單/進貨/銷貨共用） */
 /* 進貨表單 ID 顯示：ID 為 0 不顯示、只顯示名稱；ID 大於 0 顯示「ID - 名稱」 */
 function purchaseIdLabel(id, name) {
-  return Number(id) > 0 ? `${esc(id)} - ${esc(name)}` : esc(name);
+  const n = Number(id);
+  return Number.isFinite(n) && n > 0 ? `${n} - ${esc(name)}` : esc(name);
 }
 /* 新增進貨單明細零件篩選：只依供應商篩選（未選顯示全部） */
 function purchasePartMatches(p) {
@@ -515,7 +516,14 @@ function onItemPartChange(n) {
   const row = document.getElementById('item-row-' + n);
   const isPurchase = !!(row && row.dataset && row.dataset.purchase);
   const displayName = isPurchase ? purchaseIdLabel(p.partId, p.name) : esc(p.name);
-  info.innerHTML = `${thumb(p.image)}<span>庫存名稱：${displayName}　庫存數量：${p.quantity}　庫存金額：${money(p.price)}</span>`;
+  // 進貨明細資訊：供應商ID／零件ID 為 0 不顯示（purchaseIdLabel 處理），
+  // 庫存數量／金額為 0 亦不顯示，避免提示文字出現 0
+  const supplier = isPurchase ? data('suppliers').find(s => s.id === p.supplierId) : null;
+  const segments = [`庫存名稱：${displayName}`];
+  if (supplier) segments.push(`供應商：${purchaseIdLabel(supplier.companyId, supplier.company)}`);
+  if (!isPurchase || Number(p.quantity) > 0) segments.push(`庫存數量：${p.quantity}`);
+  if (!isPurchase || Number(p.price) > 0) segments.push(`庫存金額：${money(p.price)}`);
+  info.innerHTML = `${thumb(p.image)}<span>${segments.join('　')}</span>`;
   if (p.image) {
     document.getElementById('item-image-' + n).value = p.image;
     const prev = document.getElementById('item-image-' + n + '-preview');
