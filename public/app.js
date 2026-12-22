@@ -1660,16 +1660,19 @@ function viewParts() {
         ${suppliers.map(s => `<option value="${s.id}" ${partSupplierFilter === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('')}
       </select>
     </div>` +
-    (list.length ? `<table><thead><tr><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
-      <th>供應商ID</th><th>供應商名稱</th><th>零件單價</th>${showStockWarning ? '<th>庫存警示</th>' : ''}<th>操作</th></tr></thead>
+    (list.length ? `<table><thead><tr><th>零件圖示</th><th>零件分類</th><th>子分類</th>
+      <th>廠牌圖示</th><th>廠牌名稱</th><th>零件名稱</th>
+      <th>供應商名稱</th><th>零件單價</th>${showStockWarning ? '<th>庫存警示</th>' : ''}<th>操作</th></tr></thead>
       <tbody>${list.map(part => {
-        const cat = partCategoryInfo(part);
         const brand = partBrandInfo(part);
         const supplier = partSupplierInfo(part);
+        const { main, child, legacy } = partCategorySelection(part);
         return `<tr>
-      <td>${cat ? thumb(partCategoryImage(part), 'sm') + esc(partCategoryLabel(part)) : ''}</td>
-      <td>${brand ? thumb(brand.image, 'sm') + esc(brand.name) : ''}</td><td><b>${esc(part.name)}</b></td>
-      <td>${supplier ? esc(supplier.companyId ?? '') : ''}</td>
+      <td>${thumb(part.image, 'sm')}</td>
+      <td>${esc(main ? main.name : legacy)}</td>
+      <td>${esc(child ? child.name : '')}</td>
+      <td>${brand ? thumb(brand.image, 'sm') : ''}</td>
+      <td>${brand ? esc(brand.name) : ''}</td><td><b>${esc(part.name)}</b></td>
       <td>${supplier ? esc(supplier.company) : ''}</td>
       <td>${money(part.price)}</td>
       ${showStockWarning ? `<td>${stockWarningHtml(part)}</td>` : ''}
