@@ -309,13 +309,59 @@ function renderApp() {
         <button class="btn small" onclick="openTabPicker()">選擇分頁</button>
         <button class="btn small" onclick="doLogout()">登出</button></div>
     </header>
-    <nav>${S.tabs.map(t =>
+    <nav>${S.tabs.map(t => t === 'settings' ? `
+      <div class="nav-dropdown" id="settings-menu">
+        <button class="${currentTab === 'settings' ? 'active' : ''}" aria-haspopup="true" aria-expanded="false"
+          onclick="toggleSettingsMenu(event)">設定 ▾</button>
+        <div class="nav-dropdown-menu" role="menu">
+          <button role="menuitem" class="${currentTab === 'settings' && settingsSection === 'general' ? 'active' : ''}"
+            onclick="goSettings('general')">一般設定</button>
+          <button role="menuitem" class="${currentTab === 'settings' && settingsSection === 'ip' ? 'active' : ''}"
+            onclick="goSettings('ip')">IP管理</button>
+        </div>
+      </div>` :
       `<button class="${t === currentTab ? 'active' : ''}" onclick="goTab('${t}')">${TAB_LABELS[t]}</button>`).join('')}
     </nav>
     <main id="main"></main>`;
   renderTab();
 }
 function goTab(t) { currentTab = t; searchText = ''; partCategoryFilter = ''; partSupplierFilter = ''; renderApp(); }
+/* 主選單「設定」下拉式選單：點選一般設定／IP管理直接進入對應子頁面 */
+function toggleSettingsMenu(event) {
+  if (event) event.stopPropagation();
+  const wrap = $('#settings-menu');
+  if (!wrap) return;
+  const open = wrap.classList.toggle('open');
+  const btn = wrap.querySelector('button');
+  if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    // 手機上避免選單超出畫面右側
+    const menu = wrap.querySelector('.nav-dropdown-menu');
+    if (menu && btn) {
+      menu.style.left = '0px';
+      const rect = btn.getBoundingClientRect();
+      const width = menu.offsetWidth || 160;
+      if (rect.left + width > window.innerWidth - 8) {
+        menu.style.left = Math.max(8 - rect.left, window.innerWidth - 8 - width - rect.left) + 'px';
+      }
+    }
+  }
+}
+function closeSettingsMenu() {
+  const wrap = $('#settings-menu');
+  if (wrap) {
+    wrap.classList.remove('open');
+    const btn = wrap.querySelector('button');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+}
+document.addEventListener('click', closeSettingsMenu);
+function goSettings(section) {
+  settingsSection = section === 'ip' ? 'ip' : 'general';
+  currentTab = 'settings';
+  searchText = ''; partCategoryFilter = ''; partSupplierFilter = '';
+  renderApp();
+}
 function toolbar(title, addButtons) {
   return `<div class="toolbar"><h2>${title}</h2>
     <input type="search" placeholder="搜尋…" value="${esc(searchText)}"
@@ -374,28 +420,11 @@ function formatLoginTime(value) {
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
   }).format(date);
 }
-function changeSettingsSection(value) {
-  settingsSection = value === 'ip' ? 'ip' : 'general';
-  const select = $('#settings-section-select');
-  const general = $('#settings-general-section');
-  const ip = $('#settings-ip-section');
-  if (select) select.value = settingsSection;
-  if (general) general.hidden = settingsSection !== 'general';
-  if (ip) ip.hidden = settingsSection !== 'ip';
-}
 function viewSettings() {
   if (!isAdmin()) return '<div class="empty">權限 1 客戶不能查看設定</div>';
   const st = (S.data && S.data.settings) || SITE;
   const loginLogs = data('loginLogs');
-  return `<div class="toolbar"><h2>設定</h2>
-      <div class="settings-switcher">
-        <label for="settings-section-select">設定項目</label>
-        <select id="settings-section-select" aria-label="設定項目" onchange="changeSettingsSection(this.value)">
-          <option value="general" ${settingsSection === 'general' ? 'selected' : ''}>一般設定</option>
-          <option value="ip" ${settingsSection === 'ip' ? 'selected' : ''}>IP管理</option>
-        </select>
-      </div>
-    </div>
+  return `<div class="toolbar"><h2>設定</h2></div>
     <div class="section settings-section" id="settings-general-section" ${settingsSection === 'general' ? '' : 'hidden'}>
       <h3>一般設定</h3>
       <p><small class="hint">儲存後立即套用：網站名稱顯示在頁面標題、登入頁與主畫面標題，網站說明顯示在標題下方，網站圖示設為 favicon 並顯示在標題旁。</small></p>
