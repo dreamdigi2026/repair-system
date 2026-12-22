@@ -1512,7 +1512,7 @@ function viewParts() {
     categoryPage * CATEGORY_PAGE_SIZE);
   const categoryPagination = categoryPaginationHtml(totalCategoryPages);
   const categoryRows = pagedCategories.map(({ cat: c, depth }) => {
-    return `<tr><td>${thumb(c.image)}</td><td>${esc(c.categoryId)}</td>
+    return `<tr><td>${thumb(c.image)}</td><td>${depth ? '—' : esc(c.categoryId)}</td>
       <td>${esc(c.subCategoryId ?? '—')}</td>
       <td style="padding-left:${12 + depth * 28}px">${depth ? '└ ' : ''}<b>${esc(c.name)}</b>
         <span class="badge">${depth ? '子分類' : '主分類'}</span></td>
