@@ -863,6 +863,7 @@ function viewParts() {
         (!cat || cat.id !== partCategoryFilter)) return false;
     return matchSearch({
       ...part,
+      partCode: part.partId ?? '',
       categoryName: cat ? cat.name : '',
       categoryCode: cat ? cat.categoryId : '',
       brandName: brand ? brand.name : '',
@@ -908,12 +909,12 @@ function viewParts() {
         <option value="__none__" ${partCategoryFilter === '__none__' ? 'selected' : ''}>未分類</option>
       </select>
     </div>` +
-    (list.length ? `<table><thead><tr><th>圖片</th><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
+    (list.length ? `<table><thead><tr><th>圖片</th><th>零件ID</th><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
       <th>零件單價</th><th>操作</th></tr></thead>
       <tbody>${list.map(part => {
         const cat = partCategoryInfo(part);
         const brand = partBrandInfo(part);
-        return `<tr><td>${thumb(part.image)}</td>
+        return `<tr><td>${thumb(part.image)}</td><td>${esc(part.partId ?? '')}</td>
       <td>${cat ? thumb(cat.image, 'sm') + (cat.categoryId === '' || cat.categoryId == null ? '' : esc(cat.categoryId) + ' - ') + esc(cat.name) : ''}</td>
       <td>${brand ? thumb(brand.image, 'sm') + (brand.brandId === '' || brand.brandId == null ? '' : esc(brand.brandId) + ' - ') + esc(brand.name) : ''}</td><td><b>${esc(part.name)}</b></td>
       <td>${money(part.price)}</td>
@@ -1019,6 +1020,8 @@ function openPartForm(id) {
   const brandOptions = data('brands').map(b =>
     `<option value="${b.id}" ${currentBrand && currentBrand.id === b.id ? 'selected' : ''}>${esc(b.brandId)} - ${esc(b.name)}</option>`).join('');
   openModal(`<h3>${id ? '編輯' : '新增'}零件</h3>
+    <label>零件ID</label>
+    <input class="readonly" value="${esc(p.partId ?? '系統自動產生（從 0 開始）')}" readonly>
     <div class="grid2">
       <div><label>零件分類</label>
         <select id="pt-categoryId" onchange="updatePartCategoryPreview()">
