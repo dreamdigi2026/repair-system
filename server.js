@@ -782,7 +782,8 @@ async function handleApi(req, res, url) {
       const o = {};
       collections[seg].forEach(f => { o[f] = str(src[f]); });
       if (seg === 'parts') {
-        o.quantity = num(src.quantity);
+        // 表單已刪除零件數量欄位：未送 quantity 時不覆蓋，編輯保留原庫存、新增預設 0
+        if (src.quantity !== undefined && src.quantity !== null && src.quantity !== '') o.quantity = num(src.quantity);
         o.price = num(src.price);
         o.safetyStock = num(src.safetyStock);
       }
@@ -824,7 +825,7 @@ async function handleApi(req, res, url) {
       state.parts.forEach(p => { if (p.brand === part.brand) p.brandImage = part.brandImage; });
     };
     if (method === 'POST' && !id) {
-      const o = { id: uid(), ...pick(body), createdAt: now() };
+      const o = { id: uid(), ...(seg === 'parts' ? { quantity: 0 } : {}), ...pick(body), createdAt: now() };
       validate(o);
       resolvePartCategory(o);
       if (seg === 'parts' && o.brand && !o.brandImage) {

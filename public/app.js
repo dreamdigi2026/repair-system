@@ -855,12 +855,8 @@ function viewParts() {
   });
   const moves = (S.data.stockMovements || []).slice(-20).reverse();
   const categoryRows = categories.map(c => {
-    const count = allParts.filter(part => {
-      const info = partCategoryInfo(part);
-      return info && info.id === c.id;
-    }).length;
     return `<tr><td>${thumb(c.image)}</td><td>${esc(c.categoryId)}</td>
-      <td><b>${esc(c.name)}</b></td><td>${count}</td>
+      <td><b>${esc(c.name)}</b></td>
       <td>${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openCategoryForm('${c.id}')">編輯</button>
         <button class="btn danger small" onclick="deleteCategory('${c.id}','${esc(c.name)}')">刪除</button></div>` : ''}</td></tr>`;
@@ -871,7 +867,7 @@ function viewParts() {
     `<div class="section">
       <h3>分類管理</h3>
       ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類ID</th><th>分類名稱</th>
-        <th>零件數量</th><th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>`
+        <th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>`
         : '<div class="empty">尚無分類，請按「新增分類」建立</div>'}
     </div>` +
     `<div class="toolbar" style="margin-top:16px">
@@ -883,13 +879,12 @@ function viewParts() {
       </select>
     </div>` +
     (list.length ? `<table><thead><tr><th>圖片</th><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
-      <th>零件數量</th><th>零件單價</th><th>操作</th></tr></thead>
+      <th>零件單價</th><th>操作</th></tr></thead>
       <tbody>${list.map(part => {
         const cat = partCategoryInfo(part);
         return `<tr><td>${thumb(part.image)}</td>
       <td>${cat ? thumb(cat.image, 'sm') + (cat.categoryId === '' || cat.categoryId == null ? '' : esc(cat.categoryId) + ' - ') + esc(cat.name) : ''}</td>
       <td>${thumb(part.brandImage, 'sm')}${esc(part.brand)}</td><td><b>${esc(part.name)}</b></td>
-      <td>${part.quantity} ${Number(part.quantity) <= Number(part.safetyStock) ? '<span class="badge warn">低庫存</span>' : ''}</td>
       <td>${money(part.price)}</td>
       <td>${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openPartForm('${part.id}')">編輯</button>
@@ -980,7 +975,6 @@ function openPartForm(id) {
       <div class="part-image-field">${imageField('pt-image', '零件圖片上傳與預覽', p.image)}</div>
     </div>
     <div class="grid2">
-      <div><label>零件數量</label><input id="pt-quantity" type="number" value="${p.quantity ?? 0}"></div>
       <div><label>零件單價</label><input id="pt-price" type="number" min="0" value="${p.price ?? 0}"></div>
       <div><label>安全庫存</label><input id="pt-safetyStock" type="number" min="0" value="${p.safetyStock ?? 0}"></div>
       <div><label>供應商</label><select id="pt-supplierId"><option value="">未指定</option>${suppliers}</select></div>
@@ -997,7 +991,7 @@ async function savePart(id) {
     categoryId: isLegacy ? '' : selected,
     category: isLegacy ? selected.slice('legacy:'.length) : (cat ? cat.name : ''),
     brand: val('pt-brand'),
-    brandImage: val('pt-brandImage'), name: val('pt-name'), quantity: numVal('pt-quantity'),
+    brandImage: val('pt-brandImage'), name: val('pt-name'),
     price: numVal('pt-price'), safetyStock: numVal('pt-safetyStock'),
     supplierId: val('pt-supplierId'), note: val('pt-note') };
   await submitModal(() => api('/api/parts' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body), '零件已儲存');
