@@ -12,6 +12,8 @@ let searchText = '';
 let partCategoryFilter = '';
 let partSupplierFilter = '';
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
+let ipManagementTab = 'logs';     // IP管理分頁：logs 登入紀錄（預設）／stats IP流量統計
+let ipStatsPeriod = 'weekly';     // IP流量統計期間：weekly 每週／monthly 每月／yearly 每年
 
 const $ = sel => document.querySelector(sel);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g,
@@ -426,6 +428,142 @@ function formatLoginTime(value) {
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
   }).format(date);
 }
+/* IP流量統計：依登入紀錄，以 Asia/Taipei 日期分桶。
+ * 每週＝最近 7 天每日、每月＝最近 30 天每日、每年＝最近 12 個月每月。 */
+function taipeiDateParts(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = {};
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(date).forEach(part => { parts[part.type] = Number(part.value); });
+  return { year: parts.year, month: parts.month, day: parts.day };
+}
+function ipStatsBuckets(period, now) {
+  const today = taipeiDateParts(now || new Date());
+  const buckets = [];
+  if (period === 'yearly') {
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(Date.UTC(today.year, today.month - 1 - i, 1));
+      const year = d.getUTCFullYear();
+      const month = d.getUTCMonth() + 1;
+      buckets.push({
+        key: year + '-' + String(month).padStart(2, '0'),
+        label: year + '/' + String(month).padStart(2, '0'),
+        count: 0, ips: new Set()
+      });
+    }
+  } else {
+    const days = period === 'monthly' ? 30 : 7;
+    const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(Date.UTC(today.year, today.month - 1, today.day - i));
+      const year = d.getUTCFullYear();
+      const month = d.getUTCMonth() + 1;
+      const day = d.getUTCDate();
+      buckets.push({
+        key: year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0'),
+        label: String(month).padStart(2, '0') + '/' + String(day).padStart(2, '0') +
+          (period === 'weekly' ? '（' + weekdays[d.getUTCDay()] + '）' : ''),
+        count: 0, ips: new Set()
+      });
+    }
+  }
+  return buckets;
+}
+function buildIpTrafficStats(loginLogs, period, now) {
+  const buckets = ipStatsBuckets(period, now);
+  const byKey = new Map(buckets.map(bucket => [bucket.key, bucket]));
+  const allIps = new Set();
+  const ipCounts = new Map();
+  let total = 0;
+  (loginLogs || []).forEach(log => {
+    const parts = taipeiDateParts(log && log.createdAt);
+    if (!parts) return;
+    const key = period === 'yearly'
+      ? parts.year + '-' + String(parts.month).padStart(2, '0')
+      : parts.year + '-' + String(parts.month).padStart(2, '0') + '-' + String(parts.day).padStart(2, '0');
+    const bucket = byKey.get(key);
+    if (!bucket) return;
+    total++;
+    bucket.count++;
+    const ip = String((log && log.ip) || '').trim();
+    if (!ip) return;
+    bucket.ips.add(ip);
+    allIps.add(ip);
+    const region = String((log && log.region) || '').trim() || '未知';
+    const existing = ipCounts.get(ip);
+    if (!existing) {
+      ipCounts.set(ip, { ip, count: 1, region });
+    } else {
+      existing.count++;
+      if ((existing.region === '未知' || existing.region === '查詢中') &&
+          region !== '未知' && region !== '查詢中') existing.region = region;
+    }
+  });
+  const topIps = [...ipCounts.values()]
+    .sort((a, b) => b.count - a.count || a.ip.localeCompare(b.ip))
+    .slice(0, 10);
+  return {
+    buckets: buckets.map(bucket => ({
+      key: bucket.key, label: bucket.label,
+      count: bucket.count, uniqueIps: bucket.ips.size
+    })),
+    total,
+    uniqueIpCount: allIps.size,
+    topIps
+  };
+}
+function changeIpManagementTab(tab) {
+  ipManagementTab = tab === 'stats' ? 'stats' : 'logs';
+  renderApp();
+}
+function changeIpStatsPeriod(period) {
+  ipStatsPeriod = ['weekly', 'monthly', 'yearly'].includes(period) ? period : 'weekly';
+  renderApp();
+}
+function ipTrafficStatsHtml(loginLogs) {
+  const periodLabels = { weekly: '每週（最近 7 天）', monthly: '每月（最近 30 天）', yearly: '每年（最近 12 個月）' };
+  const stats = buildIpTrafficStats(loginLogs, ipStatsPeriod);
+  const maxCount = Math.max(1, ...stats.buckets.map(bucket => bucket.count));
+  const barWidth = value => value > 0 ? Math.max(2, Math.round(value / maxCount * 100)) : 0;
+  const bucketTitle = ipStatsPeriod === 'yearly' ? '月份' : '日期';
+  return `<div class="ip-stats">
+      <div class="segmented" role="group" aria-label="IP流量統計期間">
+        ${Object.entries(periodLabels).map(([value, label]) =>
+          `<button class="${ipStatsPeriod === value ? 'active' : ''}" aria-pressed="${ipStatsPeriod === value}"
+            onclick="changeIpStatsPeriod('${value}')">${label}</button>`).join('')}
+      </div>
+      <p><small class="hint">依目前保留的最近 200 筆登入紀錄統計，日期以 Asia/Taipei 計算；清除登入紀錄後統計也會歸零。</small></p>
+      <div class="cards ip-stats-summary">
+        <div class="card"><div class="lbl">${esc(periodLabels[ipStatsPeriod])}總登入次數</div><div class="num">${stats.total}</div></div>
+        <div class="card"><div class="lbl">不重複IP</div><div class="num">${stats.uniqueIpCount}</div></div>
+      </div>
+      <h4>登入趨勢</h4>
+      <div class="bar-legend"><span><i class="bar-swatch count"></i>登入次數</span><span><i class="bar-swatch unique"></i>不重複IP</span></div>
+      <div class="bar-chart">${stats.buckets.map(bucket => `<div class="bar-row">
+          <div class="bar-label">${esc(bucket.label)}</div>
+          <div class="bar-tracks">
+            <div class="bar-track"><div class="bar-fill count" style="width:${barWidth(bucket.count)}%"></div></div>
+            <div class="bar-track"><div class="bar-fill unique" style="width:${barWidth(bucket.uniqueIps)}%"></div></div>
+          </div>
+          <div class="bar-value">${bucket.count} 次・${bucket.uniqueIps} IP</div>
+        </div>`).join('')}</div>
+      <div class="table-wrap"><table class="stats-table">
+        <thead><tr><th>${bucketTitle}</th><th>登入次數</th><th>不重複IP</th></tr></thead>
+        <tbody>${stats.buckets.map(bucket => `<tr>
+          <td>${esc(bucket.label)}</td><td>${bucket.count}</td><td>${bucket.uniqueIps}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+      <h4 style="margin:20px 0 8px">熱門IP排行（前 10 名）</h4>
+      ${stats.topIps.length ? `<div class="table-wrap"><table class="stats-table">
+        <thead><tr><th>排名</th><th>IP</th><th>登入次數</th><th>地區</th></tr></thead>
+        <tbody>${stats.topIps.map((item, index) => `<tr>
+          <td>${index + 1}</td><td>${esc(item.ip)}</td><td>${item.count}</td><td>${esc(item.region || '未知')}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>` : '<div class="empty">此期間尚無登入紀錄</div>'}
+    </div>`;
+}
 function viewSettings() {
   if (!isAdmin()) return '<div class="empty">權限 1 客戶不能查看設定</div>';
   const st = (S.data && S.data.settings) || SITE;
@@ -453,6 +591,15 @@ function viewSettings() {
           <h3>IP管理</h3>
           <small class="hint">顯示最近 200 筆登入紀錄，登入日期與時間以 Asia/Taipei 顯示。封鎖後該 IP 無法登入，已登入也會被拒絕存取；不能封鎖自己目前的 IP。</small>
         </div>
+      </div>
+      <div class="segmented ip-tabs" role="group" aria-label="IP管理分頁">
+        <button class="${ipManagementTab === 'logs' ? 'active' : ''}" aria-pressed="${ipManagementTab === 'logs'}"
+          onclick="changeIpManagementTab('logs')">登入紀錄</button>
+        <button class="${ipManagementTab === 'stats' ? 'active' : ''}" aria-pressed="${ipManagementTab === 'stats'}"
+          onclick="changeIpManagementTab('stats')">IP流量統計</button>
+      </div>
+      <div id="ip-logs-panel" ${ipManagementTab === 'logs' ? '' : 'hidden'}>
+      <div class="actions" style="justify-content:flex-end;margin-bottom:12px">
         <button class="btn danger small" onclick="clearLoginLogs()" ${loginLogs.length ? '' : 'disabled'}>清除紀錄</button>
       </div>
       ${loginLogs.length ? `<div class="table-wrap"><table>
@@ -488,6 +635,10 @@ function viewSettings() {
           <td><button class="btn secondary small" onclick="unblockIp('${esc(item.id)}')">解除</button></td>
         </tr>`).join('')}</tbody>
       </table></div>` : '<div class="empty">尚無已封鎖IP</div>'}
+      </div>
+      <div id="ip-stats-panel" ${ipManagementTab === 'stats' ? '' : 'hidden'}>
+        ${ipTrafficStatsHtml(loginLogs)}
+      </div>
     </div>`;
 }
 async function clearLoginLogs() {
