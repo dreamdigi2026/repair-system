@@ -1518,6 +1518,7 @@ function viewParts() {
         <span class="badge">${depth ? '子分類' : '主分類'}</span></td>
       <td>${esc(parentName || '—')}</td>
       <td>${isAdmin() ? `<div class="actions">
+        <button class="btn secondary small" onclick="openCategoryForm('', '${c.id}')">新增子分類</button>
         <button class="btn secondary small" onclick="openCategoryForm('${c.id}')">編輯</button>
         <button class="btn danger small" onclick="deleteCategory('${c.id}','${esc(c.name)}')">刪除</button></div>` : ''}</td></tr>`;
   }).join('');
@@ -1626,22 +1627,24 @@ async function clearStockMovements() {
     renderApp(); toast('庫存異動紀錄已清除');
   } catch (e) { toast(e.message); }
 }
-function openCategoryForm(id) {
+function openCategoryForm(id, presetParentId) {
   const c = data('categories').find(x => x.id === id) || {};
+  // 從操作欄「新增子分類」開啟時，自動預選該分類為上層分類
+  const selectedParentId = c.parentId || presetParentId || '';
   // 上層分類不能選自己或自己的子分類，避免循環
   const excluded = id ? categorySubtreeIds(id) : new Set();
   const parentOptions = orderedCategories()
     .filter(({ cat }) => !excluded.has(cat.id))
-    .map(({ cat, depth }) => `<option value="${cat.id}" ${c.parentId === cat.id ? 'selected' : ''}>${esc(categoryIndentLabel(cat.name, depth))}</option>`)
+    .map(({ cat, depth }) => `<option value="${cat.id}" ${selectedParentId === cat.id ? 'selected' : ''}>${esc(categoryIndentLabel(cat.name, depth))}</option>`)
     .join('');
-  openModal(`<h3>${id ? '編輯' : '新增'}分類</h3>
+  openModal(`<h3>${id ? '編輯' : presetParentId ? '新增子分類' : '新增分類'}</h3>
     <label>分類ID</label>
     <input class="readonly" value="${esc(c.categoryId ?? '系統自動產生（從 0 開始）')}" readonly>
     <label>分類名稱（必填，不可重複）</label>
     <input id="cat-name" value="${esc(c.name)}" placeholder="例如：SSD、記憶體">
     <label>上層分類</label>
     <select id="cat-parentId">
-      <option value="" ${!c.parentId ? 'selected' : ''}>無上層（主分類）</option>
+      <option value="" ${!selectedParentId ? 'selected' : ''}>無上層（主分類）</option>
       ${parentOptions}
     </select>
     <small class="hint">選其他分類時，本分類會成為其子分類；不能選自己或自己的子分類。</small>
