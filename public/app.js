@@ -1032,18 +1032,11 @@ function updatePartCategoryPreview() {
   if (cat && cat.image) { img.src = cat.image; img.style.display = 'block'; }
   else { img.src = ''; img.style.display = 'none'; }
 }
-function updatePartSupplierId() {
-  const sel = document.getElementById('pt-supplierId');
-  const input = document.getElementById('pt-supplierCode');
-  if (!sel || !input) return;
-  const supplier = supplierById(sel.value);
-  input.value = supplier ? (supplier.companyId ?? '') : '';
-}
 function openPartForm(id) {
   const p = data('parts').find(x => x.id === id) || {};
   const currentSupplier = partSupplierInfo(p);
   const suppliers = data('suppliers').map(s =>
-    `<option value="${s.id}" ${p.supplierId === s.id ? 'selected' : ''}>${esc(s.companyId ?? '')} - ${esc(s.company)}</option>`).join('');
+    `<option value="${s.id}" ${p.supplierId === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('');
   const currentCat = partCategoryInfo(p);
   const legacyCategory = p.category && (!currentCat || !currentCat.id) ? p.category : '';
   const categoryOptions = data('categories').map(c =>
@@ -1089,8 +1082,7 @@ function openPartForm(id) {
     <div class="grid2">
       <div><label>零件單價</label><input id="pt-price" type="number" min="0" value="${p.price ?? 0}"></div>
       <div><label>安全庫存</label><input id="pt-safetyStock" type="number" min="0" value="${p.safetyStock ?? 0}"></div>
-      <div><label>供應商</label><select id="pt-supplierId" onchange="updatePartSupplierId()"><option value="" ${!currentSupplier ? 'selected' : ''}>未指定</option>${suppliers}</select></div>
-      <div><label>供應商ID</label><input id="pt-supplierCode" class="readonly" value="${esc(currentSupplier ? (currentSupplier.companyId ?? '') : '')}" placeholder="選擇供應商後顯示" readonly></div>
+      <div><label>供應商</label><select id="pt-supplierId"><option value="" ${!currentSupplier ? 'selected' : ''}>未指定</option>${suppliers}</select></div>
     </div>
     ${!data('suppliers').length ? '<small class="hint">尚無供應商，可先到「供應商」分頁新增。</small>' : ''}
     <label>備註</label><input id="pt-note" value="${esc(p.note)}">
