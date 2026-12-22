@@ -12,7 +12,7 @@ let searchText = '';
 let partCategoryFilter = '';
 let partSupplierFilter = '';
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
-let ipManagementTab = 'logs';     // IP管理分頁：logs 登入紀錄（預設）／counts IP登入次數／stats IP流量統計
+let ipManagementTab = 'logs';     // IP管理分頁：logs 登入紀錄（預設）／counts IP登入次數／stats IP流量統計／blocked IP封鎖清單
 let ipStatsPeriod = 'weekly';     // IP流量統計期間：weekly 每週／monthly 每月／yearly 每年
 let ipLoginCountSearch = '';      // IP登入次數搜尋（登入ID／登入IP）
 
@@ -591,7 +591,7 @@ function ipLoginCountsHtml(loginLogs) {
     </div>`;
 }
 function changeIpManagementTab(tab) {
-  ipManagementTab = ['logs', 'counts', 'stats'].includes(tab) ? tab : 'logs';
+  ipManagementTab = ['logs', 'counts', 'stats', 'blocked'].includes(tab) ? tab : 'logs';
   renderApp();
 }
 function changeIpStatsPeriod(period) {
@@ -675,6 +675,8 @@ function viewSettings() {
           onclick="changeIpManagementTab('counts')">IP登入次數</button>
         <button class="${ipManagementTab === 'stats' ? 'active' : ''}" aria-pressed="${ipManagementTab === 'stats'}"
           onclick="changeIpManagementTab('stats')">IP流量統計</button>
+        <button class="${ipManagementTab === 'blocked' ? 'active' : ''}" aria-pressed="${ipManagementTab === 'blocked'}"
+          onclick="changeIpManagementTab('blocked')">IP封鎖清單</button>
       </div>
       <div id="ip-logs-panel" ${ipManagementTab === 'logs' ? '' : 'hidden'}>
       <div class="actions" style="justify-content:flex-end;margin-bottom:12px">
@@ -700,6 +702,14 @@ function viewSettings() {
         </tr>`;
         }).join('')}</tbody>
       </table></div>` : '<div class="empty">尚無登入紀錄</div>'}
+      </div>
+      <div id="ip-counts-panel" ${ipManagementTab === 'counts' ? '' : 'hidden'}>
+        ${ipLoginCountsHtml(loginLogs)}
+      </div>
+      <div id="ip-stats-panel" ${ipManagementTab === 'stats' ? '' : 'hidden'}>
+        ${ipTrafficStatsHtml(loginLogs)}
+      </div>
+      <div id="ip-blocked-panel" ${ipManagementTab === 'blocked' ? '' : 'hidden'}>
       <h4 style="margin:20px 0 8px">已封鎖IP清單</h4>
       ${blockedIps.length ? `<div class="table-wrap"><table>
         <thead><tr><th>封鎖IP</th><th>來源登入ID</th><th>封鎖來源</th><th>登入地區</th><th>使用設備</th><th>封鎖者</th><th>封鎖時間</th><th>操作</th></tr></thead>
@@ -714,12 +724,6 @@ function viewSettings() {
           <td><button class="btn secondary small" onclick="unblockIp('${esc(item.id)}')">解除</button></td>
         </tr>`).join('')}</tbody>
       </table></div>` : '<div class="empty">尚無已封鎖IP</div>'}
-      </div>
-      <div id="ip-counts-panel" ${ipManagementTab === 'counts' ? '' : 'hidden'}>
-        ${ipLoginCountsHtml(loginLogs)}
-      </div>
-      <div id="ip-stats-panel" ${ipManagementTab === 'stats' ? '' : 'hidden'}>
-        ${ipTrafficStatsHtml(loginLogs)}
       </div>
     </div>`;
 }
