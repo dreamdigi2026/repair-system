@@ -19,6 +19,8 @@ const BRAND_PAGE_SIZE = 10;       // 廠牌管理清單每頁顯示筆數
 let brandPage = 1;                // 廠牌管理目前頁碼
 const PART_PAGE_SIZE = 10;        // 零件分類篩選清單每頁顯示筆數
 let partPage = 1;                 // 零件分類篩選目前頁碼
+const PURCHASE_PAGE_SIZE = 10;    // 進貨單清單每頁顯示筆數
+let purchasePage = 1;             // 進貨目前頁碼
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
 let ipManagementTab = 'logs';     // IP管理分頁：logs 登入紀錄（預設）／counts IP登入次數／stats IP流量統計／blocked IP封鎖清單
 let ipStatsPeriod = 'weekly';     // IP流量統計期間：weekly 每週／monthly 每月／yearly 每年
@@ -382,7 +384,7 @@ function goSettings(section) {
 function toolbar(title, addButtons) {
   return `<div class="toolbar"><h2>${title}</h2>
     <input type="search" placeholder="搜尋…" value="${esc(searchText)}"
-      oninput="searchText=this.value;renderTab(true)">
+      oninput="searchText=this.value;purchasePage=1;renderTab(true)">
     ${isAdmin() ? (addButtons || '') : '<span class="badge">只能查看</span>'}</div>`;
 }
 function matchSearch(obj) {
@@ -1263,6 +1265,8 @@ async function deleteDoc(seg, id, confirmMsg) {
     }
     // 刪除零件後頁碼夾回有效範圍（例如刪掉最後一頁唯一一筆）
     if (seg === 'parts') clampPartPage();
+    // 刪除進貨單後頁碼夾回有效範圍（例如刪掉最後一頁唯一一筆）
+    if (seg === 'purchases') clampPurchasePage();
     renderApp(); toast('已刪除');
   } catch (e) { toast(e.message); }
 }
@@ -2004,10 +2008,47 @@ function docTable(list, seg, partyLabel, partyField) {
       onclick="deleteDoc('${seg}','${d.id}','確定刪除？庫存會還原。')">刪除</button>` : ''}</td></tr>`).join('')}
     </tbody></table>`;
 }
+/* 進貨單清單：搜尋同時生效，每頁顯示 10 筆 */
+function filteredPurchases() {
+  return data('purchases').filter(matchSearch);
+}
+function purchaseTotalPages() {
+  return Math.max(1, Math.ceil(filteredPurchases().length / PURCHASE_PAGE_SIZE));
+}
+function clampPurchasePage() {
+  purchasePage = Math.min(Math.max(1, Number(purchasePage) || 1), purchaseTotalPages());
+  return purchasePage;
+}
+function changePurchasePage(page) {
+  purchasePage = Number(page) || 1;
+  clampPurchasePage();
+  renderTab();
+}
+function purchasePaginationHtml(totalPages, totalCount) {
+  if (totalCount <= PURCHASE_PAGE_SIZE) return '';
+  const pageButtons = Array.from({ length: totalPages }, (_, index) => {
+    const page = index + 1;
+    const active = page === purchasePage;
+    return `<button type="button" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}
+      aria-label="進貨第 ${page} 頁" onclick="changePurchasePage(${page})">${page}</button>`;
+  }).join('');
+  return `<nav class="pagination" aria-label="進貨分頁">
+    <button type="button" onclick="changePurchasePage(${purchasePage - 1})" ${purchasePage <= 1 ? 'disabled' : ''}>上一頁</button>
+    ${pageButtons}
+    <button type="button" onclick="changePurchasePage(${purchasePage + 1})" ${purchasePage >= totalPages ? 'disabled' : ''}>下一頁</button>
+  </nav>`;
+}
 function viewPurchases() {
-  const list = data('purchases').filter(matchSearch);
+  const list = filteredPurchases();
+  const totalPages = purchaseTotalPages();
+  clampPurchasePage();
+  const pagedPurchases = list.slice(
+    (purchasePage - 1) * PURCHASE_PAGE_SIZE,
+    purchasePage * PURCHASE_PAGE_SIZE);
+  const pagination = purchasePaginationHtml(totalPages, list.length);
   return toolbar('進貨', `<button class="btn" onclick="openPurchaseForm()">新增進貨單</button>`) +
-    (list.length ? docTable(list, 'purchases', '供應商', 'supplierName') : '<div class="empty">尚無進貨單</div>');
+    (list.length ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName') + pagination
+      : '<div class="empty">尚無進貨單</div>');
 }
 function openPurchaseForm() {
   closeModal();
@@ -2027,10 +2068,22 @@ function openPurchaseForm() {
     ${modalFoot('建立進貨單', 'savePurchase()')}`);
 }
 async function savePurchase() {
-  await submitModal(() => api('/api/purchases', 'POST', {
+  const saved = await submitModal(() => api('/api/purchases', 'POST', {
     supplierId: val('pu-supplier'), date: val('pu-date'),
     items: collectItems(), note: val('pu-note')
   }), '進貨單已建立，零件已入庫');
+  if (saved) {
+    // 新增進貨跳到其所在頁；若目前搜尋看不到新進貨單，先清除搜尋再跳頁
+    let idx = saved.item
+      ? filteredPurchases().findIndex(doc => doc.id === saved.item.id) : -1;
+    if (idx < 0 && saved.item) {
+      searchText = '';
+      idx = filteredPurchases().findIndex(doc => doc.id === saved.item.id);
+    }
+    purchasePage = idx >= 0 ? Math.floor(idx / PURCHASE_PAGE_SIZE) + 1 : purchasePage;
+    clampPurchasePage();
+    renderTab();
+  }
 }
 function viewSales() {
   const list = data('sales').filter(matchSearch);
