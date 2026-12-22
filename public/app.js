@@ -1047,11 +1047,11 @@ function openPartForm(id) {
   const currentCat = partCategoryInfo(p);
   const legacyCategory = p.category && (!currentCat || !currentCat.id) ? p.category : '';
   const categoryOptions = data('categories').map(c =>
-    `<option value="${c.id}" ${currentCat && currentCat.id === c.id ? 'selected' : ''}>${esc(c.categoryId)} - ${esc(c.name)}</option>`).join('');
+    `<option value="${c.id}" ${currentCat && currentCat.id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   const currentBrand = partBrandInfo(p);
   const legacyBrand = p.brand && (!currentBrand || !currentBrand.id) ? p.brand : '';
   const brandOptions = data('brands').map(b =>
-    `<option value="${b.id}" ${currentBrand && currentBrand.id === b.id ? 'selected' : ''}>${esc(b.brandId)} - ${esc(b.name)}</option>`).join('');
+    `<option value="${b.id}" ${currentBrand && currentBrand.id === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('');
   openModal(`<h3>${id ? '編輯' : '新增'}零件</h3>
     <label>零件ID</label>
     <input class="readonly" value="${esc(p.partId ?? '系統自動產生（從 0 開始）')}" readonly>
