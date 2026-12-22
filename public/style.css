@@ -101,15 +101,18 @@ th,td{padding:10px 12px;text-align:left;font-size:14px;border-bottom:1px solid #
 th{background:#f0f4f8;color:#40536a}
 .thumb{width:44px;height:44px;object-fit:cover;border-radius:8px;cursor:zoom-in;background:#eef2f6}
 .thumb.sm{width:26px;height:26px;border-radius:6px;vertical-align:middle;margin-right:5px}
-/* 零件清單加寬欄位：零件圖示／零件分類／子分類／廠牌圖示／廠牌名稱／供應商名稱／零件單價，表格橫向捲動不擠壓其他欄 */
-.table-wrap table.parts-table{min-width:1400px}
-.parts-table .col-part-icon{width:110px;min-width:110px}
-.parts-table .col-part-category{width:170px;min-width:170px}
-.parts-table .col-part-subcategory{width:170px;min-width:170px}
-.parts-table .col-brand-icon{width:110px;min-width:110px}
-.parts-table .col-brand-name{width:190px;min-width:190px}
-.parts-table .col-supplier-name{width:210px;min-width:210px}
-.parts-table .col-part-price{width:150px;min-width:150px}
+/* 零件清單整個欄位平均加寬：圖示欄適中、文字欄平均分配，表格整體加寬橫向捲動不擠壓，手機可左右滑動 */
+.table-wrap table.parts-table{min-width:1750px}
+.parts-table .col-part-icon{width:140px;min-width:140px}
+.parts-table .col-part-category{width:200px;min-width:200px}
+.parts-table .col-part-subcategory{width:200px;min-width:200px}
+.parts-table .col-brand-icon{width:140px;min-width:140px}
+.parts-table .col-brand-name{width:200px;min-width:200px}
+.parts-table .col-part-name{width:200px;min-width:200px}
+.parts-table .col-supplier-name{width:200px;min-width:200px}
+.parts-table .col-part-price{width:200px;min-width:200px}
+.parts-table .col-stock-warning{width:180px;min-width:180px}
+.parts-table .col-part-actions{width:180px;min-width:180px}
 .thumb.part-icon{width:64px;height:64px;border-radius:10px;vertical-align:middle}
 .badge{display:inline-block;background:#eef5fd;color:#1668c4;border-radius:999px;padding:2px 10px;font-size:12px}
 .badge.warn{background:#fdecea;color:#a93226}
