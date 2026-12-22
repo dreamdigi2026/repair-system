@@ -1627,7 +1627,7 @@ function viewParts() {
       <div class="section">
         <div class="category-head">
           <h3>分類管理</h3>
-          <label class="category-search">分類搜尋
+          <label class="category-search">
             <input type="search" placeholder="搜尋分類名稱…" aria-label="分類搜尋"
               value="${esc(categorySearch)}"
               oninput="categorySearch=this.value;categoryPage=1;renderTab(true)">
