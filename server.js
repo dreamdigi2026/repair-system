@@ -10,6 +10,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const net = require('net');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -26,7 +27,7 @@ const DEFAULT_SETTINGS = {
 function emptyState() {
   return {
     users: [], sessions: [], customers: [], suppliers: [], categories: [], brands: [], parts: [],
-    purchases: [], sales: [], repairs: [], repairSheets: [], stockMovements: [], resetRequests: [],
+    purchases: [], sales: [], repairs: [], repairSheets: [], stockMovements: [], resetRequests: [], loginLogs: [],
     settings: { ...DEFAULT_SETTINGS }
   };
 }
@@ -331,6 +332,163 @@ function publicSiteSettings() {
   return { ...normalizeSettings(state.settings) };
 }
 
+/* IP管理：登入成功紀錄（登入ID／登入IP／登入地區／登入日期與時間／使用設備）。
+ * 只保留最近 200 筆，僅權限 9 可查看與清除。地區以 IP 非同步查詢並快取，
+ * 不等待查詢完成才回應登入；查詢失敗顯示「未知」。 */
+const LOGIN_LOG_LIMIT = 200;
+const ipRegionCache = new Map();
+function normalizeLoginLog(raw) {
+  const log = raw && typeof raw === 'object' ? raw : {};
+  return {
+    id: log.id || uid(),
+    username: str(log.username || log.loginId),
+    ip: str(log.ip),
+    region: str(log.region) || '未知',
+    device: str(log.device) || '未知設備',
+    createdAt: log.createdAt || log.loginAt || now()
+  };
+}
+function migrateLoginLogs() {
+  let changed = false;
+  if (!Array.isArray(state.loginLogs)) { state.loginLogs = []; changed = true; }
+  const before = JSON.stringify(state.loginLogs);
+  state.loginLogs = state.loginLogs
+    .map(normalizeLoginLog)
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .slice(0, LOGIN_LOG_LIMIT);
+  if (JSON.stringify(state.loginLogs) !== before) changed = true;
+  return changed;
+}
+function normalizeIp(value) {
+  let ip = str(value).replace(/^"|"$/g, '');
+  const bracketed = ip.match(/^\[([^\]]+)\](?::\d+)?$/);
+  if (bracketed) ip = bracketed[1];
+  else if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(ip)) ip = ip.replace(/:\d+$/, '');
+  ip = ip.split('%')[0];
+  if (/^::ffff:\d{1,3}(?:\.\d{1,3}){3}$/i.test(ip)) ip = ip.slice(7);
+  return ip.slice(0, 64);
+}
+function requestIp(req) {
+  const forwarded = req.headers['x-forwarded-for'];
+  const firstForwarded = Array.isArray(forwarded) ? forwarded[0] : str(forwarded).split(',')[0];
+  return normalizeIp(firstForwarded || req.headers['x-real-ip'] ||
+    (req.socket && req.socket.remoteAddress) || '');
+}
+function isPrivateIp(ip) {
+  if (!net.isIP(ip)) return false;
+  if (net.isIP(ip) === 4) {
+    const [a, b] = ip.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224;
+  }
+  const lower = ip.toLowerCase();
+  return lower === '::' || lower === '::1' || lower.startsWith('fe8') ||
+    lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb') ||
+    lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('ff');
+}
+function parseDevice(userAgent) {
+  const ua = str(userAgent);
+  let device = '未知設備';
+  if (/iPhone|iPod/i.test(ua)) device = '手機（iPhone）';
+  else if (/iPad/i.test(ua)) device = '平板（iPad）';
+  else if (/Android/i.test(ua)) device = /Mobile/i.test(ua) ? '手機（Android）' : '平板（Android）';
+  else if (/Windows/i.test(ua)) device = '電腦（Windows）';
+  else if (/Macintosh|Mac OS X/i.test(ua)) device = '電腦（Mac）';
+  else if (/CrOS/i.test(ua)) device = '電腦（ChromeOS）';
+  else if (/Linux/i.test(ua)) device = '電腦（Linux）';
+  else if (/Mobile/i.test(ua)) device = '手機';
+
+  let browser = '';
+  if (/Line\//i.test(ua)) browser = 'LINE 內建瀏覽器';
+  else if (/EdgA?\/|Edge\//i.test(ua)) browser = 'Edge';
+  else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
+  else if (/SamsungBrowser\//i.test(ua)) browser = 'Samsung Internet';
+  else if (/CriOS\/|Chrome\//i.test(ua)) browser = 'Chrome';
+  else if (/FxiOS\/|Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Safari\//i.test(ua)) browser = 'Safari';
+  return browser ? device + '・' + browser : device;
+}
+function fetchIpRegion(ip) {
+  return new Promise(resolve => {
+    const template = process.env.IP_REGION_LOOKUP_URL || 'https://ipapi.co/{ip}/json/';
+    let target;
+    try {
+      target = new URL(template.replace('{ip}', encodeURIComponent(ip)));
+    } catch (e) { return resolve('未知'); }
+    const client = target.protocol === 'http:' ? http : https;
+    const request = client.get(target, {
+      headers: { Accept: 'application/json', 'User-Agent': 'repair-system-login-log/1.0' }
+    }, response => {
+      let size = 0;
+      const chunks = [];
+      response.on('data', chunk => {
+        size += chunk.length;
+        if (size <= 64 * 1024) chunks.push(chunk);
+      });
+      response.on('end', () => {
+        if (response.statusCode < 200 || response.statusCode >= 300) return resolve('未知');
+        try {
+          const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if (data.error || data.success === false || data.status === 'fail') return resolve('未知');
+          const parts = [data.country_name || data.country, data.region || data.regionName, data.city]
+            .map(str).filter(Boolean);
+          resolve([...new Set(parts)].join('・') || '未知');
+        } catch (e) { resolve('未知'); }
+      });
+    });
+    request.setTimeout(3000, () => request.destroy(new Error('IP 地區查詢逾時')));
+    request.on('error', () => resolve('未知'));
+  });
+}
+async function lookupIpRegion(ip) {
+  const cached = ipRegionCache.get(ip);
+  if (cached && cached.expiresAt > Date.now()) return cached.region;
+  const region = await fetchIpRegion(ip);
+  ipRegionCache.set(ip, {
+    region,
+    expiresAt: Date.now() + (region === '未知' ? 60 * 60 * 1000 : 24 * 60 * 60 * 1000)
+  });
+  return region;
+}
+function recordLogin(req, user) {
+  if (!Array.isArray(state.loginLogs)) state.loginLogs = [];
+  const ip = requestIp(req);
+  let region = '未知';
+  let shouldLookup = false;
+  if (ip && isPrivateIp(ip)) {
+    region = '本機／區域網路';
+  } else if (ip && net.isIP(ip)) {
+    const cached = ipRegionCache.get(ip);
+    if (cached && cached.expiresAt > Date.now()) region = cached.region;
+    else { region = '查詢中'; shouldLookup = true; }
+  }
+  const log = normalizeLoginLog({
+    username: user.username,
+    ip,
+    region,
+    device: parseDevice(req.headers['user-agent']),
+    createdAt: now()
+  });
+  state.loginLogs.unshift(log);
+  state.loginLogs = state.loginLogs.slice(0, LOGIN_LOG_LIMIT);
+  if (shouldLookup) {
+    // 登入回應不等待外部查詢；完成後只更新仍存在的同一筆紀錄。
+    setImmediate(async () => {
+      const resolvedRegion = await lookupIpRegion(ip);
+      const target = (state.loginLogs || []).find(x => x.id === log.id);
+      if (target && target.region !== resolvedRegion) {
+        target.region = resolvedRegion;
+        await save();
+      }
+    });
+  }
+  return log;
+}
+
 /* ---------- 儲存層 ---------- */
 let state = emptyState();
 let pgPool = null;
@@ -354,7 +512,8 @@ async function initStorage() {
     const migratedSuppliers = migrateSuppliers();
     const migratedParts = migrateParts();
     const migratedSettings = migrateSettings();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings) await save();
+    const migratedLoginLogs = migrateLoginLogs();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs) await save();
     console.log('資料儲存：Neon Postgres');
   } else {
     try {
@@ -366,7 +525,8 @@ async function initStorage() {
     const migratedSuppliers = migrateSuppliers();
     const migratedParts = migrateParts();
     const migratedSettings = migrateSettings();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings) save();
+    const migratedLoginLogs = migrateLoginLogs();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs) save();
     console.log('資料儲存：本機 JSON 檔 ' + DATA_FILE);
   }
 }
@@ -629,6 +789,7 @@ function statePayload(user) {
   // 一般設定只回傳給權限 9 且已選擇「設定」分頁的管理者；權限 1 不回傳設定資料
   if (user.permission === 9 && tabs.includes('settings')) {
     data.settings = publicSiteSettings();
+    data.loginLogs = (state.loginLogs || []).slice(0, LOGIN_LOG_LIMIT);
   }
   if (tabs.includes('parts')) data.stockMovements = state.stockMovements.slice(-200);
   // 管理者操作進貨/銷貨/工單/新增維修選擇客戶時需要選項清單，即使該分頁被隱藏
@@ -760,6 +921,17 @@ async function handleApi(req, res, url) {
     throw new HttpError(404, '找不到操作');
   }
 
+  /* IP管理登入紀錄清除（僅權限 9；權限 1 不回傳紀錄也不能清除） */
+  if (seg === 'login-logs') {
+    const me = requireAdmin(req);
+    if (method === 'DELETE' && !id) {
+      state.loginLogs = [];
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    throw new HttpError(404, '找不到操作');
+  }
+
   if (seg === 'setup' && method === 'POST') {
     if (state.users.length) bad('系統已建立第一位管理者，請直接登入');
     const username = str(body.username), password = String(body.password || '');
@@ -772,6 +944,7 @@ async function handleApi(req, res, url) {
     };
     state.users.push(user);
     startSession(res, user);
+    recordLogin(req, user);
     await save();
     return sendJson(res, 200, { ok: true, recoveryCode, ...statePayload(user) });
   }
@@ -782,6 +955,7 @@ async function handleApi(req, res, url) {
       throw new HttpError(401, '使用者帳號或密碼不正確');
     }
     startSession(res, user);
+    recordLogin(req, user);
     await save();
     return sendJson(res, 200, { ok: true, ...statePayload(user) });
   }
@@ -853,6 +1027,7 @@ async function handleApi(req, res, url) {
     state.sessions = state.sessions.filter(s => s.userId !== user.id);
     state.resetRequests = state.resetRequests.filter(r => r.username !== user.username);
     startSession(res, user);
+    recordLogin(req, user);
     await save();
     return sendJson(res, 200, { ok: true, recoveryCode, ...statePayload(user) });
   }

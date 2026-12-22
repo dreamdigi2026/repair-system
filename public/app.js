@@ -363,10 +363,20 @@ async function saveTabs() {
   await submitModal(() => api('/api/me/tabs', 'POST', { tabs }), '分頁選擇已儲存');
 }
 
-/* ---------- 設定（一般設定，僅權限 9） ---------- */
+/* ---------- 設定（一般設定／IP管理，僅權限 9） ---------- */
+function formatLoginTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value || '';
+  return new Intl.DateTimeFormat('zh-TW', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+  }).format(date);
+}
 function viewSettings() {
   if (!isAdmin()) return '<div class="empty">權限 1 客戶不能查看設定</div>';
   const st = (S.data && S.data.settings) || SITE;
+  const loginLogs = data('loginLogs');
   return `<div class="toolbar"><h2>設定</h2></div>
     <div class="section settings-section">
       <h3>一般設定</h3>
@@ -380,7 +390,35 @@ function viewSettings() {
       <div class="actions" style="margin-top:16px">
         <button class="btn" onclick="saveSettings()">儲存設定</button>
       </div>
+    </div>
+    <div class="section ip-management-section">
+      <div class="section-head">
+        <div>
+          <h3>IP管理</h3>
+          <small class="hint">顯示最近 200 筆登入紀錄，登入日期與時間以 Asia/Taipei 顯示。</small>
+        </div>
+        <button class="btn danger small" onclick="clearLoginLogs()" ${loginLogs.length ? '' : 'disabled'}>清除紀錄</button>
+      </div>
+      ${loginLogs.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>登入ID</th><th>登入IP</th><th>登入地區</th><th>登入日期與時間</th><th>使用設備</th></tr></thead>
+        <tbody>${loginLogs.map(log => `<tr>
+          <td>${esc(log.username || '')}</td>
+          <td>${esc(log.ip || '')}</td>
+          <td>${esc(log.region || '未知')}</td>
+          <td>${esc(formatLoginTime(log.createdAt))}</td>
+          <td>${esc(log.device || '未知設備')}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>` : '<div class="empty">尚無登入紀錄</div>'}
     </div>`;
+}
+async function clearLoginLogs() {
+  if (!confirm('確定清除全部登入紀錄？')) return;
+  try {
+    const j = await api('/api/login-logs', 'DELETE');
+    applyState(j);
+    renderApp();
+    toast('登入紀錄已清除');
+  } catch (e) { toast(e.message); }
 }
 async function saveSettings() {
   try {
