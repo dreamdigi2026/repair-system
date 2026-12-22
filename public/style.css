@@ -37,10 +37,13 @@ header .site-desc{font-size:12px;opacity:.85;margin-top:2px;word-break:break-wor
 .settings-section textarea{resize:vertical}
 .section[hidden]{display:none}
 .ip-management-section{max-width:none}
-/* IP管理分頁（登入紀錄／IP流量統計）與統計期間切換，手機可點選 */
+/* IP管理分頁（登入紀錄／IP登入次數／IP流量統計）與統計期間切換，手機可點選 */
 .segmented{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
 .segmented button{border:0;background:#eef2f6;border-radius:999px;padding:8px 16px;color:#1c2733}
 .segmented button.active{background:#1668c4;color:#fff}
+.ip-count-toolbar{display:flex;margin-bottom:6px}
+.ip-count-search{max-width:320px}
+.ip-login-counts .table-wrap table.ip-count-table{min-width:720px}
 .ip-stats-summary{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
 .ip-stats h4{margin:18px 0 8px}
 .bar-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:#4a5a68;margin-bottom:10px}
@@ -59,6 +62,7 @@ header .site-desc{font-size:12px;opacity:.85;margin-top:2px;word-break:break-wor
 .ip-stats .table-wrap table.stats-table{min-width:420px}
 @media(max-width:560px){
   .segmented button{flex:1 1 auto;padding:9px 10px}
+  .ip-count-search{max-width:none}
   .bar-row{grid-template-columns:72px minmax(0,1fr) 84px;gap:7px;font-size:12px}
 }
 .section-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px}

@@ -12,8 +12,9 @@ let searchText = '';
 let partCategoryFilter = '';
 let partSupplierFilter = '';
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
-let ipManagementTab = 'logs';     // IP管理分頁：logs 登入紀錄（預設）／stats IP流量統計
+let ipManagementTab = 'logs';     // IP管理分頁：logs 登入紀錄（預設）／counts IP登入次數／stats IP流量統計
 let ipStatsPeriod = 'weekly';     // IP流量統計期間：weekly 每週／monthly 每月／yearly 每年
+let ipLoginCountSearch = '';      // IP登入次數搜尋（登入ID／登入IP）
 
 const $ = sel => document.querySelector(sel);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g,
@@ -333,7 +334,7 @@ function renderApp() {
     <main id="main"></main>`;
   renderTab();
 }
-function goTab(t) { currentTab = t; searchText = ''; partCategoryFilter = ''; partSupplierFilter = ''; renderApp(); }
+function goTab(t) { currentTab = t; searchText = ''; partCategoryFilter = ''; partSupplierFilter = ''; ipLoginCountSearch = ''; renderApp(); }
 /* 主選單「設定」下拉式選單：點選一般設定／IP管理直接進入對應子頁面 */
 function toggleSettingsMenu(event) {
   if (event) event.stopPropagation();
@@ -367,7 +368,7 @@ document.addEventListener('click', closeSettingsMenu);
 function goSettings(section) {
   settingsSection = section === 'ip' ? 'ip' : 'general';
   currentTab = 'settings';
-  searchText = ''; partCategoryFilter = ''; partSupplierFilter = '';
+  searchText = ''; partCategoryFilter = ''; partSupplierFilter = ''; ipLoginCountSearch = '';
   renderApp();
 }
 function toolbar(title, addButtons) {
@@ -514,8 +515,83 @@ function buildIpTrafficStats(loginLogs, period, now) {
     topIps
   };
 }
+/* IP登入次數：依登入紀錄彙總每組登入ID＋登入IP。
+ * 登入日期與登入設備取該組最近一筆；登入地區優先顯示已知地區（略過未知／查詢中）。
+ * 依登入次數由多到少排序，同次數以最近登入時間較新者優先；可搜尋登入ID／登入IP。 */
+function buildIpLoginCounts(loginLogs, search) {
+  const groups = new Map();
+  (loginLogs || []).forEach(log => {
+    if (!log || typeof log !== 'object') return;
+    const username = String(log.username || '').trim();
+    const ip = String(log.ip || '').trim();
+    const key = username + '\u0000' + ip;
+    const time = new Date(log.createdAt).getTime();
+    const validTime = Number.isNaN(time) ? null : time;
+    const region = String(log.region || '').trim() || '未知';
+    const device = String(log.device || '').trim() || '未知設備';
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        username, ip, count: 0,
+        latestCreatedAt: '', latestTime: null,
+        region: '未知', device: '未知設備'
+      };
+      groups.set(key, group);
+    }
+    group.count++;
+    const isLatest = validTime !== null &&
+      (group.latestTime === null || validTime >= group.latestTime);
+    if (isLatest) {
+      group.latestTime = validTime;
+      group.latestCreatedAt = log.createdAt;
+      group.device = device;
+      if (region !== '未知' && region !== '查詢中') group.region = region;
+      else if (group.region === '未知' || group.region === '查詢中') group.region = region;
+    } else if (group.latestTime === null && !group.latestCreatedAt) {
+      // 尚無可解析的登入時間時，先保留一筆原始值供顯示
+      group.latestCreatedAt = log.createdAt || '';
+      group.device = device;
+      group.region = region;
+    } else if ((group.region === '未知' || group.region === '查詢中') &&
+        region !== '未知' && region !== '查詢中') {
+      group.region = region;
+    }
+  });
+  const query = String(search || '').trim().toLowerCase();
+  return [...groups.values()]
+    .filter(group => !query ||
+      group.username.toLowerCase().includes(query) ||
+      group.ip.toLowerCase().includes(query))
+    .sort((a, b) => b.count - a.count ||
+      (b.latestTime || 0) - (a.latestTime || 0) ||
+      a.username.localeCompare(b.username) ||
+      a.ip.localeCompare(b.ip));
+}
+function ipLoginCountsHtml(loginLogs) {
+  const rows = buildIpLoginCounts(loginLogs, ipLoginCountSearch);
+  const hasLogs = Array.isArray(loginLogs) && loginLogs.length > 0;
+  return `<div class="ip-login-counts">
+      <div class="ip-count-toolbar">
+        <input type="search" class="ip-count-search" placeholder="搜尋登入ID或登入IP…"
+          aria-label="搜尋登入ID或登入IP" value="${esc(ipLoginCountSearch)}"
+          oninput="ipLoginCountSearch=this.value;renderTab(true)">
+      </div>
+      <p><small class="hint">依目前保留的最近 200 筆登入紀錄，彙總每組登入ID＋登入IP；登入日期為最近登入日期與時間（Asia/Taipei），登入設備為最近設備，依登入次數由多到少排序。</small></p>
+      ${rows.length ? `<div class="table-wrap"><table class="ip-count-table">
+        <thead><tr><th>登入ID</th><th>登入IP</th><th>登入日期</th><th>登入次數</th><th>登入地區</th><th>登入設備</th></tr></thead>
+        <tbody>${rows.map(row => `<tr>
+          <td>${esc(row.username)}</td>
+          <td>${esc(row.ip)}</td>
+          <td>${esc(formatLoginTime(row.latestCreatedAt))}</td>
+          <td>${row.count}</td>
+          <td>${esc(row.region || '未知')}</td>
+          <td>${esc(row.device || '未知設備')}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>` : `<div class="empty">${hasLogs ? '查無符合的登入ID或登入IP' : '尚無登入紀錄'}</div>`}
+    </div>`;
+}
 function changeIpManagementTab(tab) {
-  ipManagementTab = tab === 'stats' ? 'stats' : 'logs';
+  ipManagementTab = ['logs', 'counts', 'stats'].includes(tab) ? tab : 'logs';
   renderApp();
 }
 function changeIpStatsPeriod(period) {
@@ -595,6 +671,8 @@ function viewSettings() {
       <div class="segmented ip-tabs" role="group" aria-label="IP管理分頁">
         <button class="${ipManagementTab === 'logs' ? 'active' : ''}" aria-pressed="${ipManagementTab === 'logs'}"
           onclick="changeIpManagementTab('logs')">登入紀錄</button>
+        <button class="${ipManagementTab === 'counts' ? 'active' : ''}" aria-pressed="${ipManagementTab === 'counts'}"
+          onclick="changeIpManagementTab('counts')">IP登入次數</button>
         <button class="${ipManagementTab === 'stats' ? 'active' : ''}" aria-pressed="${ipManagementTab === 'stats'}"
           onclick="changeIpManagementTab('stats')">IP流量統計</button>
       </div>
@@ -635,6 +713,9 @@ function viewSettings() {
           <td><button class="btn secondary small" onclick="unblockIp('${esc(item.id)}')">解除</button></td>
         </tr>`).join('')}</tbody>
       </table></div>` : '<div class="empty">尚無已封鎖IP</div>'}
+      </div>
+      <div id="ip-counts-panel" ${ipManagementTab === 'counts' ? '' : 'hidden'}>
+        ${ipLoginCountsHtml(loginLogs)}
       </div>
       <div id="ip-stats-panel" ${ipManagementTab === 'stats' ? '' : 'hidden'}>
         ${ipTrafficStatsHtml(loginLogs)}
