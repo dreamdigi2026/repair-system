@@ -970,7 +970,7 @@ function itemRowHtml(priceLabel, isPurchase = false) {
       <button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>
     </div>
     <div class="part-info" id="item-info-${n}"></div>
-    ${imageField('item-image-' + n, '零件圖片上傳與預覽', '')}
+    ${isPurchase ? '' : imageField('item-image-' + n, '零件圖片上傳與預覽', '')}
   </div>`;
 }
 function onItemPartChange(n) {
@@ -988,8 +988,8 @@ function onItemPartChange(n) {
   if (supplier) segments.push(`供應商：${purchaseIdLabel(supplier.companyId, supplier.company)}`);
   if (!isPurchase || Number(p.quantity) > 0) segments.push(`庫存數量：${p.quantity}`);
   if (!isPurchase || Number(p.price) > 0) segments.push(`庫存金額：${money(p.price)}`);
-  info.innerHTML = `${thumb(p.image)}<span>${segments.join('　')}</span>`;
-  if (p.image) {
+  info.innerHTML = `${isPurchase ? '' : thumb(p.image)}<span>${segments.join('　')}</span>`;
+  if (!isPurchase && p.image) {
     document.getElementById('item-image-' + n).value = p.image;
     const prev = document.getElementById('item-image-' + n + '-preview');
     prev.src = p.image; prev.style.display = 'block';
@@ -1966,7 +1966,7 @@ function openPurchaseForm() {
     </div>
     ${!data('suppliers').length ? '<small class="hint">尚無供應商，可先到「供應商」分頁新增。</small>' : ''}
     <small class="hint">明細零件依供應商篩選；未選供應商顯示全部零件。</small>
-    <label>進貨明細（零件可上傳圖片與預覽）</label>
+    <label>進貨明細</label>
     <div id="item-rows">${itemRowHtml('進貨單價', true)}</div>
     <button type="button" class="btn secondary small" style="margin-top:10px"
       onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('進貨單價', true))">＋ 加零件</button>
