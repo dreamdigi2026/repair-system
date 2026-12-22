@@ -394,6 +394,7 @@ function renderTab(keepFocus) {
     suppliers: viewSuppliers, parts: viewParts, purchases: viewPurchases,
     sales: viewSales, reports: viewReports, users: viewUsers, settings: viewSettings
   };
+  el.className = (currentTab === 'parts' && partsTab === 'filter') ? 'parts-filter-page' : '';
   el.innerHTML = (views[currentTab] || viewDashboard)();
   if (keepFocus) {
     const s = el.querySelector('input[type=search]');
@@ -1609,7 +1610,7 @@ function viewParts() {
             ? '<button class="btn" onclick="openPartForm()">新增零件</button>'
             : '')
     : '<span class="badge">只能查看</span>';
-  return `<div class="toolbar"><h2>零件庫存</h2>
+  return `<div class="toolbar parts-toolbar"><h2>零件庫存</h2>
       ${partsTab === 'filter' ? `<input type="search" placeholder="搜尋…" value="${esc(searchText)}"
         oninput="searchText=this.value;renderTab(true)">` : ''}
       ${tabButtons}</div>
@@ -1648,14 +1649,14 @@ function viewParts() {
       </div>
     </div>
     <div id="parts-filter-panel" ${partsTab === 'filter' ? '' : 'hidden'}>` +
-    `<div class="toolbar" style="margin-top:16px">
-      <label style="margin:0">零件分類篩選</label>
-      <select style="max-width:280px" onchange="partCategoryFilter=this.value;renderTab()">
+    `<div class="toolbar parts-filter-bar">
+      <label>零件分類篩選</label>
+      <select onchange="partCategoryFilter=this.value;renderTab()">
         <option value="" ${!partCategoryFilter ? 'selected' : ''}>全部分類</option>
         ${orderedCategories().map(({ cat: c, depth }) => `<option value="${c.id}" ${partCategoryFilter === c.id ? 'selected' : ''}>${esc(categoryIndentLabel(c.name, depth))}</option>`).join('')}
       </select>
-      <label style="margin:0">供應商分類篩選</label>
-      <select style="max-width:280px" onchange="partSupplierFilter=this.value;renderTab()">
+      <label>供應商分類篩選</label>
+      <select onchange="partSupplierFilter=this.value;renderTab()">
         <option value="" ${!partSupplierFilter ? 'selected' : ''}>全部供應商</option>
         ${suppliers.map(s => `<option value="${s.id}" ${partSupplierFilter === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('')}
       </select>
