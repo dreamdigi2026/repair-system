@@ -153,6 +153,51 @@ function renumberSubCategories() {
     if (!c.parentId) c.subCategoryId = null;
   });
 }
+/* 零件主／子分類連結：part.mainCategoryId 連結主分類（最上層）、
+ * part.childCategoryId 連結零件子分類（可空白＝只選主分類）；
+ * part.categoryId／part.category 保留為實際分類（有子分類時為子分類，
+ * 否則為主分類），供既有篩選、進銷貨快照與刪除保護相容使用。 */
+function categoryRootOf(cat) {
+  if (!cat) return null;
+  const byId = new Map((state.categories || []).map(c => [c.id, c]));
+  const seen = new Set();
+  let cur = cat;
+  while (cur && cur.parentId && byId.has(cur.parentId) && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    cur = byId.get(cur.parentId);
+  }
+  return cur || cat;
+}
+function setPartCategoryLinks(part, cat) {
+  if (!cat) {
+    part.categoryId = '';
+    part.category = str(part.category);
+    part.mainCategoryId = '';
+    part.mainCategory = '';
+    part.childCategoryId = '';
+    part.childCategory = '';
+    return;
+  }
+  const root = categoryRootOf(cat) || cat;
+  part.categoryId = cat.id;
+  part.category = cat.name;
+  part.mainCategoryId = root.id;
+  part.mainCategory = root.name;
+  part.childCategoryId = cat.id === root.id ? '' : cat.id;
+  part.childCategory = cat.id === root.id ? '' : cat.name;
+}
+/* 分類改名／換上層後，依零件實際分類重新同步主／子分類連結與名稱快照 */
+function syncAllPartCategoryLinks() {
+  (state.parts || []).forEach(part => {
+    const cat = (state.categories || []).find(c => c.id === part.childCategoryId) ||
+      (state.categories || []).find(c => c.id === part.categoryId) ||
+      (state.categories || []).find(c => c.id === part.mainCategoryId) ||
+      (str(part.category)
+        ? (state.categories || []).find(c => c.name === str(part.category))
+        : null);
+    if (cat) setPartCategoryLinks(part, cat);
+  });
+}
 function migrateCategories() {
   let changed = false;
   if (!Array.isArray(state.categories)) { state.categories = []; changed = true; }
@@ -177,10 +222,13 @@ function migrateCategories() {
   renumberSubCategories();
   if (JSON.stringify(state.categories) !== before) changed = true;
   state.parts.forEach(part => {
-    let cat = part.categoryId
-      ? (catByOldKey.get(part.categoryId) ||
-         state.categories.find(c => c.id === part.categoryId))
-      : null;
+    // 舊零件自動對應主／子分類：優先子分類連結，其次實際分類、主分類連結，
+    // 再其次舊分類文字（自動建立主分類並連結，文字不遺失）
+    let cat = [part.childCategoryId, part.categoryId, part.mainCategoryId]
+      .map(key => key
+        ? (catByOldKey.get(key) || state.categories.find(c => c.id === key))
+        : null)
+      .find(Boolean) || null;
     if (!cat && str(part.category)) {
       cat = state.categories.find(c => c.name === str(part.category));
       if (!cat) {
@@ -189,13 +237,14 @@ function migrateCategories() {
         changed = true;
       }
     }
-    const nextId = cat ? cat.id : '';
-    const nextName = cat ? cat.name : str(part.category);
-    if (part.categoryId !== nextId || part.category !== nextName) {
-      part.categoryId = nextId;
-      part.category = nextName;
-      changed = true;
-    }
+    const beforePart = JSON.stringify([
+      part.categoryId, part.category, part.mainCategoryId, part.mainCategory,
+      part.childCategoryId, part.childCategory]);
+    setPartCategoryLinks(part, cat);
+    const afterPart = JSON.stringify([
+      part.categoryId, part.category, part.mainCategoryId, part.mainCategory,
+      part.childCategoryId, part.childCategory]);
+    if (beforePart !== afterPart) changed = true;
   });
   return changed;
 }
@@ -1105,6 +1154,8 @@ function snapshotItems(norm) {
   return norm.map(n => ({
     partId: n.part.id, name: n.part.name, category: n.part.category || '',
     categoryId: n.part.categoryId || '',
+    mainCategory: n.part.mainCategory || '', mainCategoryId: n.part.mainCategoryId || '',
+    childCategory: n.part.childCategory || '', childCategoryId: n.part.childCategoryId || '',
     categoryImage: ((state.categories || []).find(c => c.id === n.part.categoryId) || {}).image || '',
     brand: n.part.brand || '', brandId: n.part.brandId || '',
     brandImage: ((state.brands || []).find(b => b.id === n.part.brandId) || {}).image || n.part.brandImage || '',
@@ -1506,10 +1557,8 @@ async function handleApi(req, res, url) {
       if (cat.parentId && !wasSubCategory) cat.subCategoryId = makeSubCategoryId();
       renumberSubCategories();
       cat.updatedAt = now();
-      // 分類改名時同步零件上的分類名稱快照
-      state.parts.forEach(part => {
-        if (part.categoryId === cat.id) part.category = cat.name;
-      });
+      // 分類改名／換上層時，同步零件主／子分類連結與名稱快照
+      syncAllPartCategoryLinks();
       await save();
       return sendJson(res, 200, { ok: true, item: cat, ...statePayload(me, req) });
     }
@@ -1519,7 +1568,9 @@ async function handleApi(req, res, url) {
         bad(`此分類尚有 ${children.length} 個子分類，請先把子分類改到其他上層分類或刪除子分類後再刪除`);
       }
       const used = state.parts.filter(part =>
-        part.categoryId === cat.id || (!part.categoryId && str(part.category) === cat.name));
+        part.categoryId === cat.id || part.mainCategoryId === cat.id ||
+        part.childCategoryId === cat.id ||
+        (!part.categoryId && str(part.category) === cat.name));
       if (used.length) {
         bad(`此分類尚有 ${used.length} 個零件使用中，請先把零件改到其他分類後再刪除`);
       }
@@ -1602,7 +1653,9 @@ async function handleApi(req, res, url) {
   const collections = {
     customers: ['name', 'phone', 'email', 'address', 'lineId', 'username', 'company', 'companyPhone', 'note'],
     suppliers: ['company', 'companyPhone', 'mobile', 'lineId', 'address', 'contact', 'note'],
-    parts: ['category', 'categoryId', 'brand', 'brandId', 'name', 'image', 'brandImage', 'supplierId', 'note']
+    parts: ['category', 'categoryId', 'mainCategory', 'mainCategoryId',
+      'childCategory', 'childCategoryId', 'brand', 'brandId', 'name', 'image',
+      'brandImage', 'supplierId', 'note']
   };
   if (collections[seg]) {
     const me = requireAdmin(req);
@@ -1624,15 +1677,36 @@ async function handleApi(req, res, url) {
       if (seg === 'suppliers' && !o.company) bad('請輸入公司名稱');
       if (seg === 'parts' && !o.name) bad('請輸入零件名稱');
     };
-    /* 零件分類：優先用下拉選擇的 categoryId；舊版只送分類文字時，
-     * 找同名分類、沒有就自動建立並連結，舊分類文字不遺失。 */
+    /* 零件分類兩段選擇：先選主分類（mainCategoryId），再選零件子分類
+     * （childCategoryId，可不選）。子分類必須屬於所選主分類之下；
+     * 舊版只送 categoryId 或分類文字時，自動對應主／子分類，
+     * 分類文字找不到對應分類時自動建立主分類並連結，不遺失。 */
     const resolvePartCategory = o => {
       if (seg !== 'parts') return o;
       if (!Array.isArray(state.categories)) state.categories = [];
+      const findCat = id => state.categories.find(c => c.id === id) || null;
+      if (o.childCategoryId) {
+        const child = findCat(o.childCategoryId);
+        if (!child) bad('找不到所選零件子分類，請重新選擇');
+        if (!child.parentId) bad('所選零件子分類不是子分類，請重新選擇');
+        const root = categoryRootOf(child);
+        if (o.mainCategoryId && root.id !== o.mainCategoryId) {
+          bad('零件子分類不屬於所選主分類，請重新選擇');
+        }
+        setPartCategoryLinks(o, child);
+        return o;
+      }
+      if (o.mainCategoryId) {
+        const main = findCat(o.mainCategoryId);
+        if (!main) bad('找不到所選主分類，請重新選擇');
+        // 若誤送子分類當主分類，自動對應其主分類＋子分類
+        setPartCategoryLinks(o, main);
+        return o;
+      }
       if (o.categoryId) {
-        const cat = state.categories.find(c => c.id === o.categoryId);
+        const cat = findCat(o.categoryId);
         if (!cat) bad('找不到所選零件分類，請重新選擇');
-        o.category = cat.name;
+        setPartCategoryLinks(o, cat);
         return o;
       }
       if (o.category) {
@@ -1641,11 +1715,10 @@ async function handleApi(req, res, url) {
           cat = normalizeCategory({ name: o.category, image: '' });
           state.categories.push(cat);
         }
-        o.categoryId = cat.id;
-        o.category = cat.name;
+        setPartCategoryLinks(o, cat);
       } else {
-        o.categoryId = '';
         o.category = '';
+        setPartCategoryLinks(o, null);
       }
       return o;
     };

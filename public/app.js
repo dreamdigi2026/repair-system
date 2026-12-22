@@ -1406,11 +1406,58 @@ function partBrandInfo(part) {
   return part.brand ? { id: '', brandId: '', name: part.brand, image: part.brandImage || '' } : null;
 }
 function partCategoryInfo(part) {
-  const cat = categoryById(part.categoryId) ||
+  const cat = categoryById(part.childCategoryId) ||
+    categoryById(part.categoryId) ||
+    categoryById(part.mainCategoryId) ||
     data('categories').find(c => c.name === part.category) || null;
   if (cat) return cat;
   // 舊零件只有分類文字、尚無對應分類時，仍顯示原分類文字不遺失
   return part.category ? { id: '', categoryId: '', name: part.category, image: '' } : null;
+}
+/* 主分類＝最上層分類；子分類下拉顯示主分類底下的子分類（含更下層，縮排） */
+function categoryRootInfo(cat) {
+  if (!cat || !cat.id) return null;
+  const seen = new Set();
+  let cur = cat;
+  while (cur && cur.parentId && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    cur = categoryById(cur.parentId);
+  }
+  return cur || cat;
+}
+function mainCategories() {
+  return orderedCategories().filter(({ depth }) => depth === 0)
+    .map(({ cat }) => cat);
+}
+function subCategoriesOf(mainId) {
+  if (!mainId) return [];
+  const subtree = categorySubtreeIds(mainId);
+  return orderedCategories()
+    .filter(({ cat, depth }) => depth > 0 && subtree.has(cat.id));
+}
+/* 零件主／子分類選擇：舊零件只有 categoryId／分類文字時自動對應主／子 */
+function partCategorySelection(part) {
+  const effective = partCategoryInfo(part);
+  if (!effective || !effective.id) {
+    return { main: null, child: null, effective: null,
+      legacy: part && part.category ? part.category : '' };
+  }
+  const main = categoryById(part.mainCategoryId) || categoryRootInfo(effective);
+  const child = categoryById(part.childCategoryId) ||
+    (main && effective.id !== main.id ? effective : null);
+  return { main, child, effective, legacy: '' };
+}
+function partCategoryLabel(part) {
+  const { main, child, effective, legacy } = partCategorySelection(part);
+  if (legacy) return legacy;
+  if (main && child) return `${main.name} / ${child.name}`;
+  if (main) return main.name;
+  return effective ? effective.name : '';
+}
+function partCategoryImage(part) {
+  const { main, child, effective } = partCategorySelection(part);
+  return (child && child.image) || (main && main.image) ||
+    (effective && effective.image) || '';
 }
 function stockWarningHtml(part) {
   const quantity = Number(part && part.quantity) || 0;
@@ -1483,9 +1530,15 @@ function viewParts() {
     const brand = partBrandInfo(part);
     const supplier = partSupplierInfo(part);
     if (partCategoryFilter === '__none__' && cat) return false;
-    // 選主分類時包含其子分類零件；選子分類只看該子分類（含其下層）
-    if (partCategoryFilter && partCategoryFilter !== '__none__' &&
-        (!cat || !categorySubtreeIds(partCategoryFilter).has(cat.id))) return false;
+    // 選主分類時包含其子分類零件；選子分類只顯示該子分類零件
+    if (partCategoryFilter && partCategoryFilter !== '__none__') {
+      const filterCat = categoryById(partCategoryFilter);
+      if (!cat || !filterCat) return false;
+      const matches = filterCat.parentId
+        ? cat.id === filterCat.id
+        : categorySubtreeIds(partCategoryFilter).has(cat.id);
+      if (!matches) return false;
+    }
     if (partSupplierFilter === '__none__' && supplier) return false;
     if (partSupplierFilter && partSupplierFilter !== '__none__' &&
         (!supplier || supplier.id !== partSupplierFilter)) return false;
@@ -1493,6 +1546,11 @@ function viewParts() {
       ...part,
       partCode: part.partId ?? '',
       categoryName: cat ? cat.name : '',
+      mainCategoryName: partCategorySelection(part).main
+        ? partCategorySelection(part).main.name : '',
+      childCategoryName: partCategorySelection(part).child
+        ? partCategorySelection(part).child.name : '',
+      categoryLabel: partCategoryLabel(part),
       categoryParentName: cat ? categoryParentName(cat) : '',
       categoryCode: cat ? cat.categoryId : '',
       brandName: brand ? brand.name : '',
@@ -1592,7 +1650,7 @@ function viewParts() {
         const brand = partBrandInfo(part);
         const supplier = partSupplierInfo(part);
         return `<tr>
-      <td>${cat ? thumb(cat.image, 'sm') + esc(cat.name) : ''}</td>
+      <td>${cat ? thumb(partCategoryImage(part), 'sm') + esc(partCategoryLabel(part)) : ''}</td>
       <td>${brand ? thumb(brand.image, 'sm') + esc(brand.name) : ''}</td><td><b>${esc(part.name)}</b></td>
       <td>${supplier ? esc(supplier.companyId ?? '') : ''}</td>
       <td>${supplier ? esc(supplier.company) : ''}</td>
@@ -1728,23 +1786,56 @@ function updatePartBrandPreview() {
   if (brand && brand.image) { img.src = brand.image; img.style.display = 'block'; }
   else { img.src = ''; img.style.display = 'none'; }
 }
+function partSubCategoryOptionsHtml(mainId, selectedChildId) {
+  const subs = subCategoriesOf(mainId);
+  return `<option value="" ${!selectedChildId ? 'selected' : ''}>不選子分類</option>` +
+    subs.map(({ cat: c, depth }) =>
+      `<option value="${c.id}" ${selectedChildId === c.id ? 'selected' : ''}>${esc(categoryIndentLabel(c.name, depth - 1))}</option>`).join('');
+}
 function updatePartCategoryPreview() {
-  const sel = document.getElementById('pt-categoryId');
+  const mainSel = document.getElementById('pt-mainCategoryId');
+  const subSel = document.getElementById('pt-childCategoryId');
   const img = document.getElementById('pt-category-preview');
-  if (!sel || !img) return;
-  const cat = categoryById(sel.value);
+  if (!img) return;
+  const cat = (subSel && categoryById(subSel.value)) ||
+    (mainSel && categoryById(mainSel.value)) || null;
   if (cat && cat.image) { img.src = cat.image; img.style.display = 'block'; }
   else { img.src = ''; img.style.display = 'none'; }
+}
+/* 先選主分類，再依主分類刷新零件子分類下拉；無子分類可不選 */
+function refreshPartSubCategories() {
+  const mainSel = document.getElementById('pt-mainCategoryId');
+  const subSel = document.getElementById('pt-childCategoryId');
+  const hint = document.getElementById('pt-subcategory-hint');
+  if (!mainSel || !subSel) return;
+  const mainId = mainSel.value.startsWith('legacy:') ? '' : mainSel.value;
+  const subs = subCategoriesOf(mainId);
+  subSel.innerHTML = partSubCategoryOptionsHtml(mainId, '');
+  subSel.disabled = !mainId || !subs.length;
+  if (hint) {
+    hint.textContent = !mainId
+      ? '先選主分類，再選零件子分類。'
+      : subs.length
+        ? '子分類可不選，只選主分類也可以。'
+        : '此主分類尚無子分類，可不選。';
+  }
+  updatePartCategoryPreview();
 }
 function openPartForm(id) {
   const p = data('parts').find(x => x.id === id) || {};
   const currentSupplier = partSupplierInfo(p);
   const suppliers = data('suppliers').map(s =>
     `<option value="${s.id}" ${p.supplierId === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('');
-  const currentCat = partCategoryInfo(p);
-  const legacyCategory = p.category && (!currentCat || !currentCat.id) ? p.category : '';
-  const categoryOptions = orderedCategories().map(({ cat: c, depth }) =>
-    `<option value="${c.id}" ${currentCat && currentCat.id === c.id ? 'selected' : ''}>${esc(categoryIndentLabel(c.name, depth))}</option>`).join('');
+  const selection = partCategorySelection(p);
+  const currentMain = selection.main;
+  const currentChild = selection.child;
+  const legacyCategory = selection.legacy;
+  const mainCategoryOptions = mainCategories().map(c =>
+    `<option value="${c.id}" ${currentMain && currentMain.id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const currentSubs = currentMain ? subCategoriesOf(currentMain.id) : [];
+  const subCategoryOptions = partSubCategoryOptionsHtml(
+    currentMain ? currentMain.id : '', currentChild ? currentChild.id : '');
+  const categoryPreviewImage = partCategoryImage(p);
   const currentBrand = partBrandInfo(p);
   const legacyBrand = p.brand && (!currentBrand || !currentBrand.id) ? p.brand : '';
   const brandOptions = data('brands').map(b =>
@@ -1753,17 +1844,27 @@ function openPartForm(id) {
     <label>零件ID</label>
     <input class="readonly" value="${esc(p.partId ?? '系統自動產生（從 0 開始）')}" readonly>
     <div class="grid2">
-      <div><label>零件分類</label>
-        <select id="pt-categoryId" onchange="updatePartCategoryPreview()">
-          <option value="" ${!currentCat && !legacyCategory ? 'selected' : ''}>未分類</option>
+      <div><label>主分類</label>
+        <select id="pt-mainCategoryId" onchange="refreshPartSubCategories()">
+          <option value="" ${!currentMain && !legacyCategory ? 'selected' : ''}>未分類</option>
           ${legacyCategory ? `<option value="legacy:${esc(legacyCategory)}" selected>${esc(legacyCategory)}（舊分類）</option>` : ''}
-          ${categoryOptions}
+          ${mainCategoryOptions}
         </select>
+        <label>零件子分類</label>
+        <select id="pt-childCategoryId" onchange="updatePartCategoryPreview()"
+          ${!currentMain || !currentSubs.length ? 'disabled' : ''}>
+          ${subCategoryOptions}
+        </select>
+        <small class="hint" id="pt-subcategory-hint">${!currentMain
+          ? '先選主分類，再選零件子分類。'
+          : currentSubs.length
+            ? '子分類可不選，只選主分類也可以。'
+            : '此主分類尚無子分類，可不選。'}</small>
         <img id="pt-category-preview" class="img-preview"
-          src="${esc(currentCat && currentCat.image ? currentCat.image : '')}"
-          style="display:${currentCat && currentCat.image ? 'block' : 'none'}"
+          src="${esc(categoryPreviewImage)}"
+          style="display:${categoryPreviewImage ? 'block' : 'none'}"
           onclick="lightbox(this.src)" alt="">
-        ${!data('categories').length ? '<small class="hint">尚無分類，可先按「新增分類」建立。</small>' : ''}
+        ${!data('categories').length ? '<small class="hint">尚無分類，可先到「分類管理」建立。</small>' : ''}
       </div>
       <div><label>廠牌</label>
         <select id="pt-brandId" onchange="updatePartBrandPreview()">
@@ -1793,15 +1894,22 @@ function openPartForm(id) {
     ${modalFoot('儲存', `savePart('${id || ''}')`)}`);
 }
 async function savePart(id) {
-  const selected = val('pt-categoryId');
-  const isLegacy = selected.startsWith('legacy:');
-  const cat = isLegacy ? null : categoryById(selected);
+  const selectedMain = val('pt-mainCategoryId');
+  const isLegacy = selectedMain.startsWith('legacy:');
+  const mainCat = isLegacy ? null : categoryById(selectedMain);
+  const selectedChild = isLegacy ? '' : val('pt-childCategoryId');
+  const childCat = selectedChild ? categoryById(selectedChild) : null;
+  const cat = childCat || mainCat;
   const selectedBrand = val('pt-brandId');
   const isLegacyBrand = selectedBrand.startsWith('legacy:');
   const brand = isLegacyBrand ? null : brandById(selectedBrand);
   const body = { image: val('pt-image'),
-    categoryId: isLegacy ? '' : selected,
-    category: isLegacy ? selected.slice('legacy:'.length) : (cat ? cat.name : ''),
+    mainCategoryId: isLegacy ? '' : selectedMain,
+    mainCategory: isLegacy ? '' : (mainCat ? mainCat.name : ''),
+    childCategoryId: childCat ? childCat.id : '',
+    childCategory: childCat ? childCat.name : '',
+    categoryId: isLegacy ? '' : (cat ? cat.id : ''),
+    category: isLegacy ? selectedMain.slice('legacy:'.length) : (cat ? cat.name : ''),
     brandId: isLegacyBrand ? '' : selectedBrand,
     brand: isLegacyBrand ? selectedBrand.slice('legacy:'.length) : (brand ? brand.name : ''),
     brandImage: isLegacyBrand ? val('pt-legacyBrandImage') : (brand ? brand.image : ''),
