@@ -458,16 +458,20 @@ function copyRepair(id) {
   toast('工單摘要已複製');
 }
 /* 明細零件列（工單/進貨/銷貨共用） */
+/* 進貨表單 ID 顯示：ID 為 0 不顯示、只顯示名稱；ID 大於 0 顯示「ID - 名稱」 */
+function purchaseIdLabel(id, name) {
+  return Number(id) > 0 ? `${esc(id)} - ${esc(name)}` : esc(name);
+}
 let itemRowSeq = 0;
 function itemRowHtml(priceLabel, isPurchase = false) {
   const n = ++itemRowSeq;
   const options = data('parts').map(p => {
     const label = isPurchase
-      ? (Number(p.partId) > 0 ? `${esc(p.partId)} - ${esc(p.name)}` : esc(p.name))
+      ? purchaseIdLabel(p.partId, p.name)
       : `${esc(p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）`;
     return `<option value="${p.id}">${label}</option>`;
   }).join('');
-  return `<div class="item-row" id="item-row-${n}">
+  return `<div class="item-row" id="item-row-${n}"${isPurchase ? ' data-purchase="1"' : ''}>
     <div class="grid">
       <div><label>從零件庫存選零件</label>
         <select id="item-part-${n}" onchange="onItemPartChange(${n})">
@@ -485,7 +489,10 @@ function onItemPartChange(n) {
   const info = document.getElementById('item-info-' + n);
   if (!p) { info.innerHTML = ''; return; }
   document.getElementById('item-price-' + n).value = p.price;
-  info.innerHTML = `${thumb(p.image)}<span>庫存名稱：${esc(p.name)}　庫存數量：${p.quantity}　庫存金額：${money(p.price)}</span>`;
+  const row = document.getElementById('item-row-' + n);
+  const isPurchase = !!(row && row.dataset && row.dataset.purchase);
+  const displayName = isPurchase ? purchaseIdLabel(p.partId, p.name) : esc(p.name);
+  info.innerHTML = `${thumb(p.image)}<span>庫存名稱：${displayName}　庫存數量：${p.quantity}　庫存金額：${money(p.price)}</span>`;
   if (p.image) {
     document.getElementById('item-image-' + n).value = p.image;
     const prev = document.getElementById('item-image-' + n + '-preview');
@@ -1125,10 +1132,8 @@ function viewPurchases() {
 }
 function openPurchaseForm() {
   itemRowSeq = 0;
-  const suppliers = data('suppliers').map(s => {
-    const label = Number(s.companyId) > 0 ? `${esc(s.companyId)} - ${esc(s.company)}` : esc(s.company);
-    return `<option value="${s.id}">${label}</option>`;
-  }).join('');
+  const suppliers = data('suppliers').map(s =>
+    `<option value="${s.id}">${purchaseIdLabel(s.companyId, s.company)}</option>`).join('');
   openModal(`<h3>新增進貨單</h3>
     <div class="grid2">
       <div><label>供應商</label><select id="pu-supplier"><option value="">未指定</option>${suppliers}</select></div>
