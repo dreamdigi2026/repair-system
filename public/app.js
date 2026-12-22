@@ -463,15 +463,37 @@ function copyRepair(id) {
 function purchaseIdLabel(id, name) {
   return Number(id) > 0 ? `${esc(id)} - ${esc(name)}` : esc(name);
 }
+/* 新增進貨單明細零件篩選：只依供應商篩選（未選顯示全部） */
+function purchasePartMatches(p) {
+  const supplierId = val('pu-supplier');
+  if (supplierId && p.supplierId !== supplierId) return false;
+  return true;
+}
+function purchasePartOptions(selectedId = '') {
+  return data('parts')
+    // 已選零件即使不符合目前篩選也保留選項，避免篩選改變時遺失
+    .filter(p => p.id === selectedId || purchasePartMatches(p))
+    .map(p => `<option value="${p.id}"${p.id === selectedId ? ' selected' : ''}>${purchaseIdLabel(p.partId, p.name)}</option>`)
+    .join('');
+}
+function refreshPurchasePartOptions() {
+  document.querySelectorAll('.item-row[data-purchase="1"]').forEach(row => {
+    const n = row.id.replace('item-row-', '');
+    const sel = document.getElementById('item-part-' + n);
+    if (!sel) return;
+    const selectedId = sel.value;
+    sel.innerHTML = `<option value="">請選擇零件</option>${purchasePartOptions(selectedId)}`;
+    sel.value = selectedId;
+  });
+}
 let itemRowSeq = 0;
 function itemRowHtml(priceLabel, isPurchase = false) {
   const n = ++itemRowSeq;
-  const options = data('parts').map(p => {
-    const label = isPurchase
-      ? purchaseIdLabel(p.partId, p.name)
-      : `${esc(p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）`;
-    return `<option value="${p.id}">${label}</option>`;
-  }).join('');
+  const options = isPurchase
+    ? purchasePartOptions()
+    : data('parts').map(p =>
+        `<option value="${p.id}">${esc(p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）</option>`
+      ).join('');
   return `<div class="item-row" id="item-row-${n}"${isPurchase ? ' data-purchase="1"' : ''}>
     <div class="grid">
       <div><label>從零件庫存選零件</label>
@@ -1135,15 +1157,17 @@ function viewPurchases() {
     (list.length ? docTable(list, 'purchases', '供應商', 'supplierName') : '<div class="empty">尚無進貨單</div>');
 }
 function openPurchaseForm() {
+  closeModal();
   itemRowSeq = 0;
   const suppliers = data('suppliers').map(s =>
     `<option value="${s.id}">${purchaseIdLabel(s.companyId, s.company)}</option>`).join('');
   openModal(`<h3>新增進貨單</h3>
     <div class="grid2">
-      <div><label>供應商</label><select id="pu-supplier"><option value="">未指定</option>${suppliers}</select></div>
+      <div><label>供應商</label><select id="pu-supplier" onchange="refreshPurchasePartOptions()"><option value="">未指定</option>${suppliers}</select></div>
       <div><label>日期</label><input id="pu-date" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
     </div>
     ${!data('suppliers').length ? '<small class="hint">尚無供應商，可先到「供應商」分頁新增。</small>' : ''}
+    <small class="hint">明細零件依供應商篩選；未選供應商顯示全部零件。</small>
     <label>進貨明細（零件可上傳圖片與預覽）</label>
     <div id="item-rows">${itemRowHtml('進貨單價', true)}</div>
     <button type="button" class="btn secondary small" style="margin-top:10px"
