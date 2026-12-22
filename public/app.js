@@ -78,7 +78,13 @@ function applyState(j) {
 }
 async function refresh() {
   await loadSiteSettings();
-  const j = await api('/api/state');
+  let j;
+  try {
+    j = await api('/api/state');
+  } catch (e) {
+    // 被封鎖 IP 連既有 session 也拒絕存取，顯示原因而非空白頁
+    return renderLogin(e.message);
+  }
   if (j.site) applySiteSettings(j.site);
   if (j.needsSetup) return renderSetup();
   if (j.needsLogin) return renderLogin();
@@ -424,6 +430,9 @@ function viewSettings() {
   if (!isAdmin()) return '<div class="empty">權限 1 客戶不能查看設定</div>';
   const st = (S.data && S.data.settings) || SITE;
   const loginLogs = data('loginLogs');
+  const blockedIps = data('blockedIps');
+  const blockedByIp = new Map(blockedIps.map(item => [item.ip, item]));
+  const currentIp = (S.data && S.data.currentIp) || '';
   return `<div class="toolbar"><h2>設定</h2></div>
     <div class="section settings-section" id="settings-general-section" ${settingsSection === 'general' ? '' : 'hidden'}>
       <h3>一般設定</h3>
@@ -442,20 +451,43 @@ function viewSettings() {
       <div class="section-head">
         <div>
           <h3>IP管理</h3>
-          <small class="hint">顯示最近 200 筆登入紀錄，登入日期與時間以 Asia/Taipei 顯示。</small>
+          <small class="hint">顯示最近 200 筆登入紀錄，登入日期與時間以 Asia/Taipei 顯示。封鎖後該 IP 無法登入，已登入也會被拒絕存取；不能封鎖自己目前的 IP。</small>
         </div>
         <button class="btn danger small" onclick="clearLoginLogs()" ${loginLogs.length ? '' : 'disabled'}>清除紀錄</button>
       </div>
       ${loginLogs.length ? `<div class="table-wrap"><table>
-        <thead><tr><th>登入ID</th><th>登入IP</th><th>登入地區</th><th>登入日期與時間</th><th>使用設備</th></tr></thead>
-        <tbody>${loginLogs.map(log => `<tr>
+        <thead><tr><th>登入ID</th><th>登入IP</th><th>登入地區</th><th>登入日期與時間</th><th>使用設備</th><th>狀態</th><th>操作</th></tr></thead>
+        <tbody>${loginLogs.map(log => {
+          const blocked = blockedByIp.get(log.ip);
+          const isCurrent = currentIp && log.ip === currentIp;
+          return `<tr>
           <td>${esc(log.username || '')}</td>
-          <td>${esc(log.ip || '')}</td>
+          <td>${esc(log.ip || '')}${isCurrent ? ' <span class="badge">目前IP</span>' : ''}</td>
           <td>${esc(log.region || '未知')}</td>
           <td>${esc(formatLoginTime(log.createdAt))}</td>
           <td>${esc(log.device || '未知設備')}</td>
-        </tr>`).join('')}</tbody>
+          <td>${blocked ? '<span class="badge warn">已封鎖</span>' : '<span class="badge">未封鎖</span>'}</td>
+          <td>${blocked
+            ? `<button class="btn secondary small" onclick="unblockIp('${esc(blocked.id)}')">解除</button>`
+            : isCurrent
+              ? '<button class="btn danger small" disabled title="不能封鎖自己目前的 IP">封鎖</button>'
+              : `<button class="btn danger small" onclick="blockIp('${esc(log.id)}')">封鎖</button>`}</td>
+        </tr>`;
+        }).join('')}</tbody>
       </table></div>` : '<div class="empty">尚無登入紀錄</div>'}
+      <h4 style="margin:20px 0 8px">已封鎖IP清單</h4>
+      ${blockedIps.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>封鎖IP</th><th>來源登入ID</th><th>登入地區</th><th>使用設備</th><th>封鎖者</th><th>封鎖時間</th><th>操作</th></tr></thead>
+        <tbody>${blockedIps.map(item => `<tr>
+          <td>${esc(item.ip || '')} <span class="badge warn">已封鎖</span></td>
+          <td>${esc(item.username || '')}</td>
+          <td>${esc(item.region || '未知')}</td>
+          <td>${esc(item.device || '未知設備')}</td>
+          <td>${esc(item.blockedBy || '')}</td>
+          <td>${esc(formatLoginTime(item.createdAt))}</td>
+          <td><button class="btn secondary small" onclick="unblockIp('${esc(item.id)}')">解除</button></td>
+        </tr>`).join('')}</tbody>
+      </table></div>` : '<div class="empty">尚無已封鎖IP</div>'}
     </div>`;
 }
 async function clearLoginLogs() {
@@ -465,6 +497,28 @@ async function clearLoginLogs() {
     applyState(j);
     renderApp();
     toast('登入紀錄已清除');
+  } catch (e) { toast(e.message); }
+}
+async function blockIp(logId) {
+  const log = data('loginLogs').find(x => x.id === logId);
+  const ip = log ? log.ip : '';
+  if (!confirm(`確定封鎖 IP「${ip}」？封鎖後該 IP 無法登入，已登入也會被拒絕存取。`)) return;
+  try {
+    const j = await api('/api/blocked-ips', 'POST', { logId });
+    applyState(j);
+    renderApp();
+    toast(`IP ${ip} 已封鎖`);
+  } catch (e) { toast(e.message); }
+}
+async function unblockIp(blockedId) {
+  const item = data('blockedIps').find(x => x.id === blockedId);
+  const ip = item ? item.ip : '';
+  if (!confirm(`確定解除封鎖 IP「${ip}」？解除後該 IP 可重新登入。`)) return;
+  try {
+    const j = await api('/api/blocked-ips/' + encodeURIComponent(blockedId), 'DELETE');
+    applyState(j);
+    renderApp();
+    toast(`IP ${ip} 已解除封鎖`);
   } catch (e) { toast(e.message); }
 }
 async function saveSettings() {

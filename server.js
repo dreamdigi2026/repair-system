@@ -27,7 +27,7 @@ const DEFAULT_SETTINGS = {
 function emptyState() {
   return {
     users: [], sessions: [], customers: [], suppliers: [], categories: [], brands: [], parts: [],
-    purchases: [], sales: [], repairs: [], repairSheets: [], stockMovements: [], resetRequests: [], loginLogs: [],
+    purchases: [], sales: [], repairs: [], repairSheets: [], stockMovements: [], resetRequests: [], loginLogs: [], blockedIps: [],
     settings: { ...DEFAULT_SETTINGS }
   };
 }
@@ -489,6 +489,49 @@ function recordLogin(req, user) {
   return log;
 }
 
+/* IP封鎖：封鎖清單持久保存於 state.blockedIps。被封鎖 IP 無法登入，
+ * 已登入 session 從該 IP 存取 API 也一律回 403；管理者不能封鎖自己目前 IP。 */
+function normalizeBlockedIp(raw) {
+  const item = typeof raw === 'string' ? { ip: raw } : (raw && typeof raw === 'object' ? raw : {});
+  const ip = normalizeIp(item.ip);
+  if (!net.isIP(ip)) return null;
+  return {
+    id: item.id || uid(),
+    ip,
+    username: str(item.username || item.loginId),
+    region: str(item.region),
+    device: str(item.device),
+    blockedBy: str(item.blockedBy),
+    createdAt: item.createdAt || item.blockedAt || now()
+  };
+}
+function migrateBlockedIps() {
+  let changed = false;
+  if (!Array.isArray(state.blockedIps)) { state.blockedIps = []; changed = true; }
+  const before = JSON.stringify(state.blockedIps);
+  const seen = new Set();
+  state.blockedIps = state.blockedIps
+    .map(normalizeBlockedIp)
+    .filter(item => {
+      if (!item || seen.has(item.ip)) return false;
+      seen.add(item.ip);
+      return true;
+    })
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  if (JSON.stringify(state.blockedIps) !== before) changed = true;
+  return changed;
+}
+function blockedIpRecord(ip) {
+  const normalized = normalizeIp(ip);
+  if (!normalized) return null;
+  return (state.blockedIps || []).find(item => normalizeIp(item.ip) === normalized) || null;
+}
+function assertIpNotBlocked(req) {
+  if (blockedIpRecord(requestIp(req))) {
+    throw new HttpError(403, '此 IP 已被封鎖，無法登入或存取系統');
+  }
+}
+
 /* ---------- 儲存層 ---------- */
 let state = emptyState();
 let pgPool = null;
@@ -513,7 +556,8 @@ async function initStorage() {
     const migratedParts = migrateParts();
     const migratedSettings = migrateSettings();
     const migratedLoginLogs = migrateLoginLogs();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs) await save();
+    const migratedBlockedIps = migrateBlockedIps();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps) await save();
     console.log('資料儲存：Neon Postgres');
   } else {
     try {
@@ -526,7 +570,8 @@ async function initStorage() {
     const migratedParts = migrateParts();
     const migratedSettings = migrateSettings();
     const migratedLoginLogs = migrateLoginLogs();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs) save();
+    const migratedBlockedIps = migrateBlockedIps();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps) save();
     console.log('資料儲存：本機 JSON 檔 ' + DATA_FILE);
   }
 }
@@ -759,7 +804,7 @@ function requireAdmin(req) {
 }
 
 /* ---------- 資料回傳（依選擇分頁過濾） ---------- */
-function statePayload(user) {
+function statePayload(user, req) {
   const tabs = cleanTabs(user.tabs, user.permission);
   const data = {};
   const map = {
@@ -790,6 +835,8 @@ function statePayload(user) {
   if (user.permission === 9 && tabs.includes('settings')) {
     data.settings = publicSiteSettings();
     data.loginLogs = (state.loginLogs || []).slice(0, LOGIN_LOG_LIMIT);
+    data.blockedIps = state.blockedIps || [];
+    data.currentIp = req ? requestIp(req) : '';
   }
   if (tabs.includes('parts')) data.stockMovements = state.stockMovements.slice(-200);
   // 管理者操作進貨/銷貨/工單/新增維修選擇客戶時需要選項清單，即使該分頁被隱藏
@@ -883,6 +930,8 @@ async function handleApi(req, res, url) {
   const action = parts[3] || '';
   const method = req.method;
   const body = method === 'GET' ? {} : await readBody(req);
+  // 被封鎖 IP 連登入與既有 session 存取都拒絕（公開品牌資訊也不例外）。
+  assertIpNotBlocked(req);
 
   // 公開網站品牌資訊（名稱／說明／圖示）：供登入頁、頁面標題與 favicon 套用；
   // 這是公開顯示資訊，不含任何帳號或業務資料，修改仍限權限 9（見 /api/settings）。
@@ -894,7 +943,7 @@ async function handleApi(req, res, url) {
     if (!state.users.length) return sendJson(res, 200, { needsSetup: true, site: publicSiteSettings() });
     const user = currentUser(req);
     if (!user) return sendJson(res, 200, { needsLogin: true, site: publicSiteSettings() });
-    return sendJson(res, 200, statePayload(user));
+    return sendJson(res, 200, statePayload(user, req));
   }
 
   /* 一般設定（權限 9；權限 1 不能查看或修改，state 也不回傳設定資料） */
@@ -916,7 +965,7 @@ async function handleApi(req, res, url) {
       if (siteIcon.length > 2 * 1024 * 1024) bad('網站圖示檔案太大，請縮小後再上傳');
       state.settings = { siteName, siteDescription, siteIcon };
       await save();
-      return sendJson(res, 200, { ok: true, settings: publicSiteSettings(), site: publicSiteSettings(), ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, settings: publicSiteSettings(), site: publicSiteSettings(), ...statePayload(me, req) });
     }
     throw new HttpError(404, '找不到操作');
   }
@@ -927,7 +976,51 @@ async function handleApi(req, res, url) {
     if (method === 'DELETE' && !id) {
       state.loginLogs = [];
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
+    }
+    throw new HttpError(404, '找不到操作');
+  }
+
+  /* IP封鎖／解除（僅權限 9；權限 1 不回傳封鎖清單也不能操作） */
+  if (seg === 'blocked-ips') {
+    const me = requireAdmin(req);
+    if (!Array.isArray(state.blockedIps)) state.blockedIps = [];
+    if (method === 'GET' && !id) {
+      return sendJson(res, 200, { ok: true, blockedIps: state.blockedIps, ...statePayload(me, req) });
+    }
+    if (method === 'POST' && !id) {
+      const log = body.logId
+        ? (state.loginLogs || []).find(x => x.id === str(body.logId))
+        : null;
+      if (body.logId && !log) throw new HttpError(404, '找不到登入紀錄');
+      const ip = normalizeIp(log ? log.ip : body.ip);
+      if (!net.isIP(ip)) bad('IP 格式不正確，無法封鎖');
+      if (ip === requestIp(req)) {
+        bad('不能封鎖自己目前的 IP，以免把自己鎖在系統外');
+      }
+      let record = blockedIpRecord(ip);
+      if (!record) {
+        const source = log || (state.loginLogs || []).find(x => normalizeIp(x.ip) === ip) || {};
+        record = normalizeBlockedIp({
+          ip,
+          username: source.username,
+          region: source.region,
+          device: source.device,
+          blockedBy: me.username,
+          createdAt: now()
+        });
+        state.blockedIps.unshift(record);
+        await save();
+      }
+      return sendJson(res, 200, { ok: true, blockedIp: record, blockedIps: state.blockedIps, ...statePayload(me, req) });
+    }
+    if (method === 'DELETE' && (id || body.ip)) {
+      const ip = normalizeIp(body.ip);
+      const idx = state.blockedIps.findIndex(x => x.id === id || (ip && normalizeIp(x.ip) === ip));
+      if (idx < 0) throw new HttpError(404, '找不到已封鎖 IP');
+      const [removed] = state.blockedIps.splice(idx, 1);
+      await save();
+      return sendJson(res, 200, { ok: true, unblockedIp: removed, blockedIps: state.blockedIps, ...statePayload(me, req) });
     }
     throw new HttpError(404, '找不到操作');
   }
@@ -946,7 +1039,7 @@ async function handleApi(req, res, url) {
     startSession(res, user);
     recordLogin(req, user);
     await save();
-    return sendJson(res, 200, { ok: true, recoveryCode, ...statePayload(user) });
+    return sendJson(res, 200, { ok: true, recoveryCode, ...statePayload(user, req) });
   }
 
   if (seg === 'login' && method === 'POST') {
@@ -957,7 +1050,7 @@ async function handleApi(req, res, url) {
     startSession(res, user);
     recordLogin(req, user);
     await save();
-    return sendJson(res, 200, { ok: true, ...statePayload(user) });
+    return sendJson(res, 200, { ok: true, ...statePayload(user, req) });
   }
 
   /* 新增維修帳號（未登入註冊，固定權限 1 客戶） */
@@ -1029,7 +1122,7 @@ async function handleApi(req, res, url) {
     startSession(res, user);
     recordLogin(req, user);
     await save();
-    return sendJson(res, 200, { ok: true, recoveryCode, ...statePayload(user) });
+    return sendJson(res, 200, { ok: true, recoveryCode, ...statePayload(user, req) });
   }
 
   if (seg === 'me' && id === 'tabs' && method === 'POST') {
@@ -1037,7 +1130,7 @@ async function handleApi(req, res, url) {
     if (!Array.isArray(body.tabs) || !body.tabs.some(t => TABS.includes(t))) bad('至少選擇一個分頁');
     user.tabs = cleanTabs(body.tabs, user.permission);
     await save();
-    return sendJson(res, 200, { ok: true, ...statePayload(user) });
+    return sendJson(res, 200, { ok: true, ...statePayload(user, req) });
   }
 
   /* 使用者管理（權限 9） */
@@ -1057,7 +1150,7 @@ async function handleApi(req, res, url) {
       };
       state.users.push(user);
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me), recoveryCode, createdUser: publicUser(user) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req), recoveryCode, createdUser: publicUser(user) });
     }
     const target = state.users.find(u => u.id === id);
     if (!target) throw new HttpError(404, '找不到使用者');
@@ -1080,7 +1173,7 @@ async function handleApi(req, res, url) {
         target.passwordHash = hashSecret(String(body.password));
       }
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     if (method === 'POST' && action === 'permission') {
       if (![1, 9].includes(num(body.permission))) bad('請選擇權限 1 或權限 9');
@@ -1094,7 +1187,7 @@ async function handleApi(req, res, url) {
         target.settingsTabAdded = true;
       }
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     if (method === 'POST' && action === 'reset-password') {
       if (String(body.password || '').length < 6) bad('新密碼至少 6 個字元');
@@ -1102,13 +1195,13 @@ async function handleApi(req, res, url) {
       state.sessions = state.sessions.filter(s => s.userId !== target.id);
       state.resetRequests = state.resetRequests.filter(r => r.username !== target.username);
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     if (method === 'POST' && action === 'recovery') {
       const recoveryCode = makeRecoveryCode();
       target.recoveryHash = hashSecret(recoveryCode.toUpperCase());
       await save();
-      return sendJson(res, 200, { ok: true, recoveryCode, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, recoveryCode, ...statePayload(me, req) });
     }
     if (method === 'DELETE' && !action) {
       if (target.id === me.id) bad('不能刪除自己的帳號');
@@ -1116,7 +1209,7 @@ async function handleApi(req, res, url) {
       state.users = state.users.filter(u => u.id !== id);
       state.sessions = state.sessions.filter(s => s.userId !== id);
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     throw new HttpError(404, '找不到操作');
   }
@@ -1127,7 +1220,7 @@ async function handleApi(req, res, url) {
     if (method === 'DELETE' && !id) {
       state.stockMovements = [];
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     throw new HttpError(404, '找不到操作');
   }
@@ -1160,7 +1253,7 @@ async function handleApi(req, res, url) {
       });
       state.categories.push(cat);
       await save();
-      return sendJson(res, 200, { ok: true, item: cat, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item: cat, ...statePayload(me, req) });
     }
     const cat = state.categories.find(x => x.id === id);
     if (!cat) throw new HttpError(404, '找不到分類');
@@ -1176,7 +1269,7 @@ async function handleApi(req, res, url) {
         if (part.categoryId === cat.id) part.category = cat.name;
       });
       await save();
-      return sendJson(res, 200, { ok: true, item: cat, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item: cat, ...statePayload(me, req) });
     }
     if (method === 'DELETE') {
       const used = state.parts.filter(part =>
@@ -1188,7 +1281,7 @@ async function handleApi(req, res, url) {
       // 刪除後重新排成 0、1、2…，不跳號；零件以內部 id 連結，不受影響
       renumberCategories();
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     throw new HttpError(404, '找不到操作');
   }
@@ -1221,7 +1314,7 @@ async function handleApi(req, res, url) {
       });
       state.brands.push(brand);
       await save();
-      return sendJson(res, 200, { ok: true, item: brand, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item: brand, ...statePayload(me, req) });
     }
     const brand = state.brands.find(x => x.id === id);
     if (!brand) throw new HttpError(404, '找不到廠牌');
@@ -1240,7 +1333,7 @@ async function handleApi(req, res, url) {
         }
       });
       await save();
-      return sendJson(res, 200, { ok: true, item: brand, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item: brand, ...statePayload(me, req) });
     }
     if (method === 'DELETE') {
       const used = state.parts.filter(part =>
@@ -1252,7 +1345,7 @@ async function handleApi(req, res, url) {
       // 刪除後重新排成 0、1、2…，不跳號；零件以內部 id 連結，不受影響
       renumberBrands();
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     throw new HttpError(404, '找不到操作');
   }
@@ -1362,7 +1455,7 @@ async function handleApi(req, res, url) {
       list.push(o);
       if (seg === 'parts') { moveStock(o, 0, '新增零件', ''); }
       await save();
-      return sendJson(res, 200, { ok: true, item: o, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item: o, ...statePayload(me, req) });
     }
     const item = list.find(x => x.id === id);
     if (!item) throw new HttpError(404, '找不到資料');
@@ -1386,7 +1479,7 @@ async function handleApi(req, res, url) {
         if (item.quantity !== beforeQty) moveStock(item, 0, '盤點調整', '');
       }
       await save();
-      return sendJson(res, 200, { ok: true, item, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item, ...statePayload(me, req) });
     }
     if (method === 'DELETE') {
       state[seg] = list.filter(x => x.id !== id);
@@ -1395,7 +1488,7 @@ async function handleApi(req, res, url) {
       // 刪除零件後零件ID 重新排成 0、1、2…，不跳號；內部 id 連結不受影響
       if (seg === 'parts') renumberParts();
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     throw new HttpError(404, '找不到操作');
   }
@@ -1416,7 +1509,7 @@ async function handleApi(req, res, url) {
       norm.forEach(n => moveStock(n.part, n.quantity, '進貨入庫', doc.id));
       state.purchases.unshift(doc);
       await save();
-      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
     }
     if (method === 'DELETE' && id) {
       const doc = state.purchases.find(x => x.id === id);
@@ -1427,7 +1520,7 @@ async function handleApi(req, res, url) {
       });
       state.purchases = state.purchases.filter(x => x.id !== id);
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     throw new HttpError(404, '找不到操作');
   }
@@ -1449,7 +1542,7 @@ async function handleApi(req, res, url) {
       norm.forEach(n => moveStock(n.part, -n.quantity, '銷貨出庫', doc.id));
       state.sales.unshift(doc);
       await save();
-      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
     }
     if (method === 'DELETE' && id) {
       const doc = state.sales.find(x => x.id === id);
@@ -1460,7 +1553,7 @@ async function handleApi(req, res, url) {
       });
       state.sales = state.sales.filter(x => x.id !== id);
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     throw new HttpError(404, '找不到操作');
   }
@@ -1543,7 +1636,7 @@ async function handleApi(req, res, url) {
       state.repairSheets.unshift(doc);
       await save();
       notifyLineNewRepair(doc);
-      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
     }
     const me = requireAdmin(req);
     const idx = state.repairSheets.findIndex(x => x.id === id);
@@ -1559,12 +1652,12 @@ async function handleApi(req, res, url) {
       if (previousStatus !== '已完成' && doc.status === '已完成') {
         notifyLineRepairCompleted(doc);
       }
-      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
     }
     if (method === 'DELETE') {
       state.repairSheets = state.repairSheets.filter(x => x.id !== id);
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     throw new HttpError(404, '找不到操作');
   }
@@ -1579,7 +1672,7 @@ async function handleApi(req, res, url) {
         state.repairSheets.unshift(doc);
         await save();
         notifyLineNewRepair(doc);
-        return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+        return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
       }
       if (me.permission !== 9) throw new HttpError(403, '權限 1 客戶只能新增自己的維修單');
       const norm = body.items && body.items.length ? normalizeItems(body.items, 'price') : [];
@@ -1607,7 +1700,7 @@ async function handleApi(req, res, url) {
       norm.forEach(n => moveStock(n.part, -n.quantity, '維修用料', doc.number));
       state.repairs.unshift(doc);
       await save();
-      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
     }
     const me = requireAdmin(req);
     const doc = state.repairs.find(x => x.id === id);
@@ -1623,7 +1716,7 @@ async function handleApi(req, res, url) {
       doc.total = repairTotal(doc);
       doc.updatedAt = now();
       await save();
-      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
     }
     if (method === 'DELETE') {
       doc.items.forEach(i => {
@@ -1632,7 +1725,7 @@ async function handleApi(req, res, url) {
       });
       state.repairs = state.repairs.filter(x => x.id !== id);
       await save();
-      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+      return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
     throw new HttpError(404, '找不到操作');
   }
