@@ -27,7 +27,7 @@ const DEFAULT_SETTINGS = {
 function emptyState() {
   return {
     users: [], sessions: [], customers: [], suppliers: [], categories: [], brands: [], parts: [],
-    purchases: [], sales: [], repairs: [], repairSheets: [], stockMovements: [], resetRequests: [], loginLogs: [], blockedIps: [],
+    purchases: [], sales: [], repairs: [], repairSheets: [], stockMovements: [], resetRequests: [], loginLogs: [], blockedIps: [], loginFailures: [],
     settings: { ...DEFAULT_SETTINGS }
   };
 }
@@ -501,6 +501,7 @@ function normalizeBlockedIp(raw) {
     username: str(item.username || item.loginId),
     region: str(item.region),
     device: str(item.device),
+    source: str(item.source || item.reason) || '手動封鎖',
     blockedBy: str(item.blockedBy),
     createdAt: item.createdAt || item.blockedAt || now()
   };
@@ -527,9 +528,143 @@ function blockedIpRecord(ip) {
   return (state.blockedIps || []).find(item => normalizeIp(item.ip) === normalized) || null;
 }
 function assertIpNotBlocked(req) {
-  if (blockedIpRecord(requestIp(req))) {
-    throw new HttpError(403, '此 IP 已被封鎖，無法登入或存取系統');
+  const blocked = blockedIpRecord(requestIp(req));
+  if (blocked) {
+    throw new HttpError(403, blocked.source === '登入失敗3次'
+      ? '此 IP 因登入失敗 3 次已被封鎖，無法登入或存取系統。請管理者到「設定／IP管理」解除；若您是管理者，請改用其他網路登入後解除。'
+      : '此 IP 已被封鎖，無法登入或存取系統。請管理者到「設定／IP管理」解除；若您是管理者，請改用其他網路登入後解除。');
   }
+}
+
+/* 登入失敗封鎖：同一 IP 或同一帳號連續失敗達 3 次，自動封鎖目前 IP。
+ * 計數只在伺服器端 state.loginFailures 持久保存（Neon／JSON），前端不能竄改；
+ * 帳號不存在也計入 IP（與輸入帳號）失敗次數。登入成功或管理者解除封鎖時清零。
+ * 自動封鎖不因是管理者目前 IP 而例外，避免規則不一致；提示改用其他網路解除。 */
+const LOGIN_FAILURE_LIMIT = 3;
+const LOGIN_FAILURE_RECORD_LIMIT = 1000;
+function normalizeLoginFailure(raw) {
+  const item = raw && typeof raw === 'object' ? raw : {};
+  const keyType = item.keyType === 'username' ? 'username' : 'ip';
+  const key = keyType === 'ip'
+    ? normalizeIp(item.key || item.ip)
+    : str(item.key || item.username);
+  const count = Math.floor(Number(item.count));
+  if (!key || !Number.isFinite(count) || count <= 0) return null;
+  if (keyType === 'ip' && !net.isIP(key)) return null;
+  const updatedAt = item.updatedAt || item.lastFailedAt || item.createdAt || now();
+  return {
+    id: item.id || uid(),
+    keyType,
+    key,
+    ip: keyType === 'ip' ? key : normalizeIp(item.ip),
+    username: keyType === 'username' ? key : str(item.username),
+    count,
+    lastFailedAt: item.lastFailedAt || updatedAt,
+    createdAt: item.createdAt || updatedAt,
+    updatedAt
+  };
+}
+function migrateLoginFailures() {
+  let changed = false;
+  if (!Array.isArray(state.loginFailures)) { state.loginFailures = []; changed = true; }
+  const before = JSON.stringify(state.loginFailures);
+  const byKey = new Map();
+  state.loginFailures.map(normalizeLoginFailure).filter(Boolean).forEach(item => {
+    const mapKey = item.keyType + ':' + item.key;
+    const old = byKey.get(mapKey);
+    if (!old || item.count > old.count ||
+        (item.count === old.count && String(item.updatedAt) > String(old.updatedAt))) {
+      byKey.set(mapKey, item);
+    }
+  });
+  state.loginFailures = [...byKey.values()]
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+    .slice(0, LOGIN_FAILURE_RECORD_LIMIT);
+  if (JSON.stringify(state.loginFailures) !== before) changed = true;
+  return changed;
+}
+function incrementLoginFailure(keyType, key, meta) {
+  if (!key) return null;
+  if (!Array.isArray(state.loginFailures)) state.loginFailures = [];
+  let item = state.loginFailures.find(x => x.keyType === keyType && x.key === key);
+  if (!item) {
+    item = {
+      id: uid(), keyType, key,
+      ip: meta.ip || '', username: meta.username || '',
+      count: 0, lastFailedAt: now(), createdAt: now(), updatedAt: now()
+    };
+    state.loginFailures.unshift(item);
+  }
+  item.count = Math.floor(Number(item.count) || 0) + 1;
+  if (meta.ip) item.ip = meta.ip;
+  if (meta.username) item.username = meta.username;
+  item.lastFailedAt = now();
+  item.updatedAt = item.lastFailedAt;
+  state.loginFailures.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  state.loginFailures = state.loginFailures.slice(0, LOGIN_FAILURE_RECORD_LIMIT);
+  return item;
+}
+function clearLoginFailures(ip, username) {
+  const normalizedIp = normalizeIp(ip);
+  const name = str(username);
+  if (!Array.isArray(state.loginFailures)) { state.loginFailures = []; return; }
+  state.loginFailures = state.loginFailures.filter(item =>
+    !(item.keyType === 'ip' && normalizedIp && item.key === normalizedIp) &&
+    !(item.keyType === 'username' && name && item.key === name));
+}
+function registerLoginFailure(req, username) {
+  const ip = requestIp(req);
+  const validIp = net.isIP(ip) ? ip : '';
+  const meta = { ip: validIp, username: str(username) };
+  const ipFailure = validIp ? incrementLoginFailure('ip', validIp, meta) : null;
+  const usernameFailure = meta.username
+    ? incrementLoginFailure('username', meta.username, meta) : null;
+  const count = Math.max(
+    ipFailure ? ipFailure.count : 0,
+    usernameFailure ? usernameFailure.count : 0
+  );
+  let blocked = null;
+  if (count >= LOGIN_FAILURE_LIMIT && validIp) {
+    blocked = blockedIpRecord(validIp);
+    if (!blocked) {
+      if (!Array.isArray(state.blockedIps)) state.blockedIps = [];
+      let region = '未知';
+      let shouldLookup = false;
+      if (isPrivateIp(validIp)) region = '本機／區域網路';
+      else {
+        const cached = ipRegionCache.get(validIp);
+        if (cached && cached.expiresAt > Date.now()) region = cached.region;
+        else { region = '查詢中'; shouldLookup = true; }
+      }
+      blocked = normalizeBlockedIp({
+        ip: validIp,
+        username: meta.username,
+        region,
+        device: parseDevice(req.headers['user-agent']),
+        source: '登入失敗3次',
+        blockedBy: '系統自動封鎖',
+        createdAt: now()
+      });
+      state.blockedIps.unshift(blocked);
+      if (shouldLookup) {
+        const blockedId = blocked.id;
+        setImmediate(async () => {
+          const resolvedRegion = await lookupIpRegion(validIp);
+          const target = (state.blockedIps || []).find(x => x.id === blockedId);
+          if (target && target.region !== resolvedRegion) {
+            target.region = resolvedRegion;
+            await save();
+          }
+        });
+      }
+    }
+  }
+  return {
+    ip: validIp,
+    count,
+    remaining: Math.max(0, LOGIN_FAILURE_LIMIT - count),
+    blocked
+  };
 }
 
 /* ---------- 儲存層 ---------- */
@@ -557,7 +692,8 @@ async function initStorage() {
     const migratedSettings = migrateSettings();
     const migratedLoginLogs = migrateLoginLogs();
     const migratedBlockedIps = migrateBlockedIps();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps) await save();
+    const migratedLoginFailures = migrateLoginFailures();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps || migratedLoginFailures) await save();
     console.log('資料儲存：Neon Postgres');
   } else {
     try {
@@ -571,7 +707,8 @@ async function initStorage() {
     const migratedSettings = migrateSettings();
     const migratedLoginLogs = migrateLoginLogs();
     const migratedBlockedIps = migrateBlockedIps();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps) save();
+    const migratedLoginFailures = migrateLoginFailures();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps || migratedLoginFailures) save();
     console.log('資料儲存：本機 JSON 檔 ' + DATA_FILE);
   }
 }
@@ -1006,6 +1143,7 @@ async function handleApi(req, res, url) {
           username: source.username,
           region: source.region,
           device: source.device,
+          source: '手動封鎖',
           blockedBy: me.username,
           createdAt: now()
         });
@@ -1019,6 +1157,8 @@ async function handleApi(req, res, url) {
       const idx = state.blockedIps.findIndex(x => x.id === id || (ip && normalizeIp(x.ip) === ip));
       if (idx < 0) throw new HttpError(404, '找不到已封鎖 IP');
       const [removed] = state.blockedIps.splice(idx, 1);
+      // 解除後重新給予 3 次嘗試機會，避免下一次失敗立即再次封鎖。
+      clearLoginFailures(removed.ip, removed.username);
       await save();
       return sendJson(res, 200, { ok: true, unblockedIp: removed, blockedIps: state.blockedIps, ...statePayload(me, req) });
     }
@@ -1043,10 +1183,26 @@ async function handleApi(req, res, url) {
   }
 
   if (seg === 'login' && method === 'POST') {
-    const user = state.users.find(u => u.username === str(body.username));
+    const username = str(body.username);
+    const user = state.users.find(u => u.username === username);
     if (!user || !verifySecret(String(body.password || ''), user.passwordHash)) {
-      throw new HttpError(401, '使用者帳號或密碼不正確');
+      const failure = registerLoginFailure(req, username);
+      await save();
+      if (failure.blocked) {
+        throw new HttpError(403,
+          '使用者帳號或密碼不正確已達 3 次，此 IP 已被封鎖，無法登入。' +
+          '請管理者到「設定／IP管理」解除；若您是管理者，請改用其他網路登入後解除。');
+      }
+      if (failure.count >= LOGIN_FAILURE_LIMIT) {
+        throw new HttpError(403,
+          '使用者帳號或密碼不正確已達 3 次，無法登入。' +
+          '請管理者到「設定／IP管理」確認封鎖狀態；若您是管理者，請改用其他網路登入後解除。');
+      }
+      throw new HttpError(401,
+        '使用者帳號或密碼不正確（已連續失敗 ' + failure.count +
+        ' 次，還可嘗試 ' + failure.remaining + ' 次，達 3 次將封鎖此 IP）');
     }
+    clearLoginFailures(requestIp(req), user.username);
     startSession(res, user);
     recordLogin(req, user);
     await save();

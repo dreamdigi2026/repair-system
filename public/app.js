@@ -665,7 +665,7 @@ function viewSettings() {
       <div class="section-head">
         <div>
           <h3>IP管理</h3>
-          <small class="hint">顯示最近 200 筆登入紀錄，登入日期與時間以 Asia/Taipei 顯示。封鎖後該 IP 無法登入，已登入也會被拒絕存取；不能封鎖自己目前的 IP。</small>
+          <small class="hint">顯示最近 200 筆登入紀錄，登入日期與時間以 Asia/Taipei 顯示。封鎖後該 IP 無法登入，已登入也會被拒絕存取；不能手動封鎖自己目前的 IP。同一 IP 或同一帳號登入失敗達 3 次會自動封鎖該 IP，需在此解除。</small>
         </div>
       </div>
       <div class="segmented ip-tabs" role="group" aria-label="IP管理分頁">
@@ -702,10 +702,11 @@ function viewSettings() {
       </table></div>` : '<div class="empty">尚無登入紀錄</div>'}
       <h4 style="margin:20px 0 8px">已封鎖IP清單</h4>
       ${blockedIps.length ? `<div class="table-wrap"><table>
-        <thead><tr><th>封鎖IP</th><th>來源登入ID</th><th>登入地區</th><th>使用設備</th><th>封鎖者</th><th>封鎖時間</th><th>操作</th></tr></thead>
+        <thead><tr><th>封鎖IP</th><th>來源登入ID</th><th>封鎖來源</th><th>登入地區</th><th>使用設備</th><th>封鎖者</th><th>封鎖時間</th><th>操作</th></tr></thead>
         <tbody>${blockedIps.map(item => `<tr>
           <td>${esc(item.ip || '')} <span class="badge warn">已封鎖</span></td>
           <td>${esc(item.username || '')}</td>
+          <td>${esc(item.source || '手動封鎖')}</td>
           <td>${esc(item.region || '未知')}</td>
           <td>${esc(item.device || '未知設備')}</td>
           <td>${esc(item.blockedBy || '')}</td>
