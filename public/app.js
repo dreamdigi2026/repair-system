@@ -878,7 +878,7 @@ function viewParts() {
       <label style="margin:0">依分類篩選</label>
       <select style="max-width:280px" onchange="partCategoryFilter=this.value;renderTab()">
         <option value="" ${!partCategoryFilter ? 'selected' : ''}>全部分類</option>
-        ${categories.map(c => `<option value="${c.id}" ${partCategoryFilter === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+        ${categories.map(c => `<option value="${c.id}" ${partCategoryFilter === c.id ? 'selected' : ''}>${esc(c.categoryId)} - ${esc(c.name)}</option>`).join('')}
         <option value="__none__" ${partCategoryFilter === '__none__' ? 'selected' : ''}>未分類</option>
       </select>
     </div>` +
@@ -887,7 +887,7 @@ function viewParts() {
       <tbody>${list.map(part => {
         const cat = partCategoryInfo(part);
         return `<tr><td>${thumb(part.image)}</td>
-      <td>${cat ? thumb(cat.image, 'sm') + esc(cat.name) : ''}</td>
+      <td>${cat ? thumb(cat.image, 'sm') + (cat.categoryId === '' || cat.categoryId == null ? '' : esc(cat.categoryId) + ' - ') + esc(cat.name) : ''}</td>
       <td>${thumb(part.brandImage, 'sm')}${esc(part.brand)}</td><td><b>${esc(part.name)}</b></td>
       <td>${part.quantity} ${Number(part.quantity) <= Number(part.safetyStock) ? '<span class="badge warn">低庫存</span>' : ''}</td>
       <td>${money(part.price)}</td>
@@ -919,7 +919,7 @@ function openCategoryForm(id) {
   const c = data('categories').find(x => x.id === id) || {};
   openModal(`<h3>${id ? '編輯' : '新增'}分類</h3>
     <label>分類ID</label>
-    <input class="readonly" value="${esc(c.categoryId || '系統自動產生')}" readonly>
+    <input class="readonly" value="${esc(c.categoryId ?? '系統自動產生（從 0 開始）')}" readonly>
     <label>分類名稱（必填，不可重複）</label>
     <input id="cat-name" value="${esc(c.name)}" placeholder="例如：SSD、記憶體">
     ${imageField('cat-image', '分類圖片上傳與預覽', c.image)}
@@ -956,7 +956,7 @@ function openPartForm(id) {
   const currentCat = partCategoryInfo(p);
   const legacyCategory = p.category && (!currentCat || !currentCat.id) ? p.category : '';
   const categoryOptions = data('categories').map(c =>
-    `<option value="${c.id}" ${currentCat && currentCat.id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+    `<option value="${c.id}" ${currentCat && currentCat.id === c.id ? 'selected' : ''}>${esc(c.categoryId)} - ${esc(c.name)}</option>`).join('');
   openModal(`<h3>${id ? '編輯' : '新增'}零件</h3>
     <div class="grid2">
       <div><label>零件分類</label>

@@ -66,41 +66,56 @@ function migrateRepairSheets() {
   return changed;
 }
 
-/* 零件分類：分類ID 由系統自動產生（cat＋8 位數字）、唯讀且唯一；
- * 分類名稱不可重複。舊零件只有分類文字時，啟動時自動建立對應分類
- * 並以 categoryId 連結，舊分類文字同步保留在 part.category，不遺失。 */
+/* 零件分類：分類ID 為純數字、從 0 開始依建立順序排列（0、1、2…），
+ * 不參雜英文，唯讀且唯一；分類名稱不可重複。舊版 cat＋8 位數字 ID
+ * 啟動時自動轉換為數字序號。零件以內部 id 連結分類（part.categoryId），
+ * 重新編號不影響連結；舊零件只有分類文字時自動建立對應分類並連結，
+ * 舊分類文字同步保留在 part.category，不遺失。 */
 function makeCategoryId() {
-  let code;
-  do { code = 'cat' + String(crypto.randomInt(0, 100000000)).padStart(8, '0'); }
-  while ((state.categories || []).some(c => c.categoryId === code));
-  return code;
+  const ids = (state.categories || [])
+    .map(c => c.categoryId)
+    .filter(v => Number.isInteger(v) && v >= 0);
+  return ids.length ? Math.max(...ids) + 1 : 0;
 }
 function normalizeCategory(c) {
   return {
     id: c.id || uid(),
-    categoryId: c.categoryId || makeCategoryId(),
+    categoryId: Number.isInteger(c.categoryId) && c.categoryId >= 0
+      ? c.categoryId : makeCategoryId(),
     name: str(c.name),
     image: str(c.image),
     createdAt: c.createdAt || now(),
     updatedAt: c.updatedAt || c.createdAt || now()
   };
 }
+/* 依建立順序（清單順序）把分類ID 重新排成 0、1、2…，確保連續不跳號 */
+function renumberCategories() {
+  (state.categories || []).forEach((c, i) => { c.categoryId = i; });
+}
 function migrateCategories() {
   let changed = false;
   if (!Array.isArray(state.categories)) { state.categories = []; changed = true; }
   if (!Array.isArray(state.parts)) { state.parts = []; changed = true; }
   const before = JSON.stringify(state.categories);
-  state.categories = state.categories.map(normalizeCategory).filter(c => c.name);
-  // 分類ID 若重複（舊資料異常）重新產生，確保唯一
-  const seenCodes = new Set();
-  state.categories.forEach(c => {
-    if (seenCodes.has(c.categoryId)) { c.categoryId = makeCategoryId(); changed = true; }
-    seenCodes.add(c.categoryId);
+  const catPairs = state.categories
+    .map(c => ({ raw: c || {}, cat: normalizeCategory(c || {}) }))
+    .filter(p => p.cat.name);
+  state.categories = catPairs.map(p => p.cat);
+  // 重新編號前先記下舊分類ID 對應，零件若以舊 ID 連結也能同步對應到同一分類
+  const catByOldKey = new Map();
+  catPairs.forEach(({ raw, cat }) => {
+    catByOldKey.set(cat.id, cat);
+    if (raw.categoryId != null && !catByOldKey.has(String(raw.categoryId))) {
+      catByOldKey.set(String(raw.categoryId), cat);
+    }
   });
+  // 舊版 cat＋數字 ID（含重複／跳號）依建立順序轉換為 0、1、2…
+  renumberCategories();
   if (JSON.stringify(state.categories) !== before) changed = true;
   state.parts.forEach(part => {
     let cat = part.categoryId
-      ? state.categories.find(c => c.id === part.categoryId)
+      ? (catByOldKey.get(part.categoryId) ||
+         state.categories.find(c => c.id === part.categoryId))
       : null;
     if (!cat && str(part.category)) {
       cat = state.categories.find(c => c.name === str(part.category));
@@ -746,6 +761,8 @@ async function handleApi(req, res, url) {
         bad(`此分類尚有 ${used.length} 個零件使用中，請先把零件改到其他分類後再刪除`);
       }
       state.categories = state.categories.filter(x => x.id !== id);
+      // 刪除後重新排成 0、1、2…，不跳號；零件以內部 id 連結，不受影響
+      renumberCategories();
       await save();
       return sendJson(res, 200, { ok: true, ...statePayload(me) });
     }
