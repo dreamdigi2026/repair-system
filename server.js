@@ -20,7 +20,7 @@ const DEFAULT_TABS_9 = TABS.slice();
 
 function emptyState() {
   return {
-    users: [], sessions: [], customers: [], suppliers: [], categories: [], parts: [],
+    users: [], sessions: [], customers: [], suppliers: [], categories: [], brands: [], parts: [],
     purchases: [], sales: [], repairs: [], repairSheets: [], stockMovements: [], resetRequests: []
   };
 }
@@ -136,6 +136,97 @@ function migrateCategories() {
   return changed;
 }
 
+
+/* 零件廠牌：廠牌ID 為純數字、從 0 開始依建立順序排列（0、1、2…），
+ * 不參雜英文，唯讀且唯一；廠牌名稱不可重複。零件以內部 id 連結廠牌
+ * （part.brandId），重新編號不影響連結；舊零件只有廠牌文字與同廠牌
+ * 共用圖片（part.brand／part.brandImage）時，啟動時自動建立對應廠牌
+ * 並連結、圖片一併遷移，舊廠牌文字同步保留在 part.brand，不遺失。 */
+function makeBrandId() {
+  const ids = (state.brands || [])
+    .map(b => b.brandId)
+    .filter(v => Number.isInteger(v) && v >= 0);
+  return ids.length ? Math.max(...ids) + 1 : 0;
+}
+function normalizeBrand(b) {
+  return {
+    id: b.id || uid(),
+    brandId: Number.isInteger(b.brandId) && b.brandId >= 0
+      ? b.brandId : makeBrandId(),
+    name: str(b.name),
+    image: str(b.image),
+    createdAt: b.createdAt || now(),
+    updatedAt: b.updatedAt || b.createdAt || now()
+  };
+}
+/* 依建立順序（清單順序）把廠牌ID 重新排成 0、1、2…，確保連續不跳號 */
+function renumberBrands() {
+  (state.brands || []).forEach((b, i) => { b.brandId = i; });
+}
+function migrateBrands() {
+  let changed = false;
+  if (!Array.isArray(state.brands)) { state.brands = []; changed = true; }
+  if (!Array.isArray(state.parts)) { state.parts = []; changed = true; }
+  const before = JSON.stringify(state.brands);
+  // 正規化既有廠牌；同名（不分大小寫）合併為一筆，圖片保留先有的一張
+  const brandPairs = [];
+  const brandByName = new Map();
+  const brandByOldKey = new Map();
+  (state.brands || []).forEach(raw0 => {
+    const raw = raw0 || {};
+    const brand = normalizeBrand(raw);
+    if (!brand.name) return;
+    const key = brand.name.toLowerCase();
+    let kept = brandByName.get(key);
+    if (!kept) {
+      kept = brand;
+      brandByName.set(key, kept);
+      brandPairs.push({ raw, brand: kept });
+    } else if (!kept.image && brand.image) {
+      kept.image = brand.image;
+    }
+    // 重新編號前先記下舊廠牌ID 對應，零件若以舊 ID 連結也能對應到同一廠牌
+    brandByOldKey.set(brand.id, kept);
+    if (raw.brandId != null && !brandByOldKey.has(String(raw.brandId))) {
+      brandByOldKey.set(String(raw.brandId), kept);
+    }
+  });
+  state.brands = brandPairs.map(p => p.brand);
+  renumberBrands();
+  if (JSON.stringify(state.brands) !== before) changed = true;
+  state.parts.forEach(part => {
+    let brand = part.brandId
+      ? (brandByOldKey.get(part.brandId) ||
+         state.brands.find(b => b.id === part.brandId))
+      : null;
+    if (!brand && str(part.brand)) {
+      brand = brandByName.get(str(part.brand).toLowerCase()) || null;
+      if (!brand) {
+        // 舊廠牌文字＋共用圖片自動建立廠牌資料，依零件出現順序編號
+        brand = normalizeBrand({ name: str(part.brand), image: str(part.brandImage) });
+        state.brands.push(brand);
+        brandByName.set(brand.name.toLowerCase(), brand);
+        changed = true;
+      }
+    }
+    // 舊同廠牌共用圖片遷移：廠牌尚無圖片時以零件上的舊圖片補上
+    if (brand && !brand.image && str(part.brandImage)) {
+      brand.image = str(part.brandImage);
+      changed = true;
+    }
+    const nextId = brand ? brand.id : '';
+    const nextName = brand ? brand.name : str(part.brand);
+    const nextImage = brand ? brand.image : str(part.brandImage);
+    if (part.brandId !== nextId || part.brand !== nextName || part.brandImage !== nextImage) {
+      part.brandId = nextId;
+      part.brand = nextName;
+      part.brandImage = nextImage;
+      changed = true;
+    }
+  });
+  return changed;
+}
+
 /* ---------- 儲存層 ---------- */
 let state = emptyState();
 let pgPool = null;
@@ -155,7 +246,8 @@ async function initStorage() {
     else await pgPool.query('INSERT INTO app_state (id, data) VALUES (1, $1)', [JSON.stringify(state)]);
     const migrated = migrateRepairSheets();
     const migratedCats = migrateCategories();
-    if (migrated || migratedCats) await save();
+    const migratedBrands = migrateBrands();
+    if (migrated || migratedCats || migratedBrands) await save();
     console.log('資料儲存：Neon Postgres');
   } else {
     try {
@@ -163,7 +255,8 @@ async function initStorage() {
     } catch (e) { /* 首次啟動尚無檔案 */ }
     const migrated = migrateRepairSheets();
     const migratedCats = migrateCategories();
-    if (migrated || migratedCats) save();
+    const migratedBrands = migrateBrands();
+    if (migrated || migratedCats || migratedBrands) save();
     console.log('資料儲存：本機 JSON 檔 ' + DATA_FILE);
   }
 }
@@ -316,6 +409,7 @@ function stats() {
     supplierCount: state.suppliers.length,
     partCount: state.parts.length,
     categoryCount: (state.categories || []).length,
+    brandCount: (state.brands || []).length,
     lowStock: state.parts.filter(p => num(p.quantity) <= num(p.safetyStock)).length,
     monthSales: state.sales.filter(s => (s.date || '').startsWith(month))
       .reduce((a, s) => a + num(s.total), 0),
@@ -416,7 +510,7 @@ function statePayload(user) {
   }
   // 權限 1 不回傳任何客戶清單（新增維修直接帶入下方本人 profile）
   if (user.permission === 1) {
-    delete data.parts; delete data.stockMovements; delete data.customers; delete data.categories;
+    delete data.parts; delete data.stockMovements; delete data.customers; delete data.categories; delete data.brands;
   }
   if (tabs.includes('users')) {
     data.users = state.users.map(publicUser);
@@ -429,6 +523,7 @@ function statePayload(user) {
     data.customers = data.customers || state.customers;
     data.suppliers = data.suppliers || state.suppliers;
     data.categories = state.categories || [];
+    data.brands = state.brands || [];
   }
   return {
     user: publicUser(user), tabs, data,
@@ -495,7 +590,9 @@ function snapshotItems(norm) {
     partId: n.part.id, name: n.part.name, category: n.part.category || '',
     categoryId: n.part.categoryId || '',
     categoryImage: ((state.categories || []).find(c => c.id === n.part.categoryId) || {}).image || '',
-    brand: n.part.brand || '', quantity: n.quantity, price: n.price,
+    brand: n.part.brand || '', brandId: n.part.brandId || '',
+    brandImage: ((state.brands || []).find(b => b.id === n.part.brandId) || {}).image || n.part.brandImage || '',
+    quantity: n.quantity, price: n.price,
     image: n.image || n.part.image || ''
   }));
 }
@@ -769,11 +866,75 @@ async function handleApi(req, res, url) {
     throw new HttpError(404, '找不到操作');
   }
 
+  /* 零件廠牌 CRUD（權限 9；權限 1 不回傳廠牌、也不能新增/編輯/刪除） */
+  if (seg === 'brands') {
+    const me = requireAdmin(req);
+    if (!Array.isArray(state.brands)) state.brands = [];
+    const validateBrandImage = image => {
+      if (!image) return '';
+      if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(image)) {
+        bad('廠牌圖片格式不正確，請重新上傳圖片');
+      }
+      if (image.length > 2 * 1024 * 1024) bad('廠牌圖片檔案太大，請縮小後再上傳');
+      return image;
+    };
+    const validateBrandName = (name, excludeId) => {
+      if (!name) bad('請輸入廠牌名稱');
+      if (state.brands.some(b => b.id !== excludeId &&
+          b.name.trim().toLowerCase() === name.toLowerCase())) {
+        bad('廠牌名稱已存在，請換一個廠牌名稱');
+      }
+    };
+    if (method === 'POST' && !id) {
+      const name = str(body.name);
+      validateBrandName(name, '');
+      const brand = normalizeBrand({
+        name,
+        image: validateBrandImage(str(body.image))
+      });
+      state.brands.push(brand);
+      await save();
+      return sendJson(res, 200, { ok: true, item: brand, ...statePayload(me) });
+    }
+    const brand = state.brands.find(x => x.id === id);
+    if (!brand) throw new HttpError(404, '找不到廠牌');
+    if (method === 'PUT') {
+      const name = str(body.name);
+      validateBrandName(name, brand.id);
+      // 廠牌ID（id 與 brandId）唯讀：忽略請求夾帶的變更
+      brand.name = name;
+      brand.image = validateBrandImage(str(body.image));
+      brand.updatedAt = now();
+      // 廠牌改名／換圖時同步零件上的廠牌名稱與圖片快照
+      state.parts.forEach(part => {
+        if (part.brandId === brand.id) {
+          part.brand = brand.name;
+          part.brandImage = brand.image;
+        }
+      });
+      await save();
+      return sendJson(res, 200, { ok: true, item: brand, ...statePayload(me) });
+    }
+    if (method === 'DELETE') {
+      const used = state.parts.filter(part =>
+        part.brandId === brand.id || (!part.brandId && str(part.brand) === brand.name));
+      if (used.length) {
+        bad(`此廠牌尚有 ${used.length} 個零件使用中，請先把零件改到其他廠牌後再刪除`);
+      }
+      state.brands = state.brands.filter(x => x.id !== id);
+      // 刪除後重新排成 0、1、2…，不跳號；零件以內部 id 連結，不受影響
+      renumberBrands();
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    throw new HttpError(404, '找不到操作');
+  }
+
   /* 客戶 / 供應商 / 零件 CRUD（權限 9） */
   const collections = {
     customers: ['name', 'phone', 'email', 'address', 'lineId', 'username', 'company', 'companyPhone', 'note'],
     suppliers: ['company', 'companyPhone', 'mobile', 'lineId', 'address', 'contact', 'note'],
-    parts: ['category', 'categoryId', 'brand', 'name', 'image', 'brandImage', 'supplierId', 'note']
+    parts: ['category', 'categoryId', 'brand', 'brandId', 'name', 'image', 'brandImage', 'supplierId', 'note']
   };
   if (collections[seg]) {
     const me = requireAdmin(req);
@@ -820,20 +981,44 @@ async function handleApi(req, res, url) {
       }
       return o;
     };
-    const syncBrandImage = part => {
-      if (!part.brand) return;
-      state.parts.forEach(p => { if (p.brand === part.brand) p.brandImage = part.brandImage; });
+    /* 零件廠牌：優先用下拉選擇的 brandId；舊版只送廠牌文字時，
+     * 找同名廠牌、沒有就自動建立（帶入舊共用圖片）並連結，舊廠牌文字不遺失。 */
+    const resolvePartBrand = o => {
+      if (seg !== 'parts') return o;
+      if (!Array.isArray(state.brands)) state.brands = [];
+      if (o.brandId) {
+        const brand = state.brands.find(b => b.id === o.brandId);
+        if (!brand) bad('找不到所選零件廠牌，請重新選擇');
+        o.brand = brand.name;
+        o.brandImage = brand.image;
+        return o;
+      }
+      if (o.brand) {
+        let brand = state.brands.find(b => b.name.toLowerCase() === o.brand.toLowerCase());
+        if (!brand) {
+          brand = normalizeBrand({ name: o.brand, image: o.brandImage || '' });
+          state.brands.push(brand);
+        } else if (!brand.image && o.brandImage) {
+          brand.image = o.brandImage;
+          state.parts.forEach(p => { if (p.brandId === brand.id) p.brandImage = brand.image; });
+        }
+        o.brandId = brand.id;
+        o.brand = brand.name;
+        o.brandImage = brand.image;
+      } else {
+        o.brandId = '';
+        o.brand = '';
+        o.brandImage = '';
+      }
+      return o;
     };
     if (method === 'POST' && !id) {
       const o = { id: uid(), ...(seg === 'parts' ? { quantity: 0 } : {}), ...pick(body), createdAt: now() };
       validate(o);
       resolvePartCategory(o);
-      if (seg === 'parts' && o.brand && !o.brandImage) {
-        const same = state.parts.find(p => p.brand === o.brand && p.brandImage);
-        if (same) o.brandImage = same.brandImage;
-      }
+      resolvePartBrand(o);
       list.push(o);
-      if (seg === 'parts') { syncBrandImage(o); moveStock(o, 0, '新增零件', ''); }
+      if (seg === 'parts') { moveStock(o, 0, '新增零件', ''); }
       await save();
       return sendJson(res, 200, { ok: true, item: o, ...statePayload(me) });
     }
@@ -844,9 +1029,9 @@ async function handleApi(req, res, url) {
       const updated = { ...item, ...pick(body) };
       validate(updated);
       resolvePartCategory(updated);
+      resolvePartBrand(updated);
       Object.assign(item, updated);
       if (seg === 'parts') {
-        syncBrandImage(item);
         if (item.quantity !== beforeQty) moveStock(item, 0, '盤點調整', '');
       }
       await save();

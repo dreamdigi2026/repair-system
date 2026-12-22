@@ -832,6 +832,16 @@ async function saveSupplier(id) {
 function categoryById(id) {
   return data('categories').find(c => c.id === id) || null;
 }
+function brandById(id) {
+  return data('brands').find(b => b.id === id) || null;
+}
+function partBrandInfo(part) {
+  const brand = brandById(part.brandId) ||
+    data('brands').find(b => b.name === part.brand) || null;
+  if (brand) return brand;
+  // 舊零件只有廠牌文字、尚無對應廠牌時，仍顯示原廠牌文字與圖片不遺失
+  return part.brand ? { id: '', brandId: '', name: part.brand, image: part.brandImage || '' } : null;
+}
 function partCategoryInfo(part) {
   const cat = categoryById(part.categoryId) ||
     data('categories').find(c => c.name === part.category) || null;
@@ -841,16 +851,20 @@ function partCategoryInfo(part) {
 }
 function viewParts() {
   const categories = data('categories');
+  const brands = data('brands');
   const allParts = data('parts');
   const list = allParts.filter(part => {
     const cat = partCategoryInfo(part);
+    const brand = partBrandInfo(part);
     if (partCategoryFilter === '__none__' && cat) return false;
     if (partCategoryFilter && partCategoryFilter !== '__none__' &&
         (!cat || cat.id !== partCategoryFilter)) return false;
     return matchSearch({
       ...part,
       categoryName: cat ? cat.name : '',
-      categoryCode: cat ? cat.categoryId : ''
+      categoryCode: cat ? cat.categoryId : '',
+      brandName: brand ? brand.name : '',
+      brandCode: brand ? brand.brandId : ''
     });
   });
   const moves = (S.data.stockMovements || []).slice(-20).reverse();
@@ -861,14 +875,28 @@ function viewParts() {
         <button class="btn secondary small" onclick="openCategoryForm('${c.id}')">編輯</button>
         <button class="btn danger small" onclick="deleteCategory('${c.id}','${esc(c.name)}')">刪除</button></div>` : ''}</td></tr>`;
   }).join('');
+  const brandRows = brands.map(b => {
+    return `<tr><td>${thumb(b.image)}</td><td>${esc(b.brandId)}</td>
+      <td><b>${esc(b.name)}</b></td>
+      <td>${isAdmin() ? `<div class="actions">
+        <button class="btn secondary small" onclick="openBrandForm('${b.id}')">編輯</button>
+        <button class="btn danger small" onclick="deleteBrand('${b.id}','${esc(b.name)}')">刪除</button></div>` : ''}</td></tr>`;
+  }).join('');
   return toolbar('零件庫存',
       `<button class="btn secondary" onclick="openCategoryForm()">新增分類</button>
+       <button class="btn secondary" onclick="openBrandForm()">新增廠牌</button>
        <button class="btn" onclick="openPartForm()">新增零件</button>`) +
     `<div class="section">
       <h3>分類管理</h3>
       ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類ID</th><th>分類名稱</th>
         <th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>`
         : '<div class="empty">尚無分類，請按「新增分類」建立</div>'}
+    </div>` +
+    `<div class="section" style="margin-top:16px">
+      <h3>廠牌管理</h3>
+      ${brands.length ? `<table><thead><tr><th>廠牌圖片</th><th>廠牌ID</th><th>廠牌名稱</th>
+        <th>操作</th></tr></thead><tbody>${brandRows}</tbody></table>`
+        : '<div class="empty">尚無廠牌，請按「新增廠牌」建立</div>'}
     </div>` +
     `<div class="toolbar" style="margin-top:16px">
       <label style="margin:0">依分類篩選</label>
@@ -882,9 +910,10 @@ function viewParts() {
       <th>零件單價</th><th>操作</th></tr></thead>
       <tbody>${list.map(part => {
         const cat = partCategoryInfo(part);
+        const brand = partBrandInfo(part);
         return `<tr><td>${thumb(part.image)}</td>
       <td>${cat ? thumb(cat.image, 'sm') + (cat.categoryId === '' || cat.categoryId == null ? '' : esc(cat.categoryId) + ' - ') + esc(cat.name) : ''}</td>
-      <td>${thumb(part.brandImage, 'sm')}${esc(part.brand)}</td><td><b>${esc(part.name)}</b></td>
+      <td>${brand ? thumb(brand.image, 'sm') + (brand.brandId === '' || brand.brandId == null ? '' : esc(brand.brandId) + ' - ') + esc(brand.name) : ''}</td><td><b>${esc(part.name)}</b></td>
       <td>${money(part.price)}</td>
       <td>${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openPartForm('${part.id}')">編輯</button>
@@ -935,6 +964,38 @@ async function deleteCategory(id, name) {
     renderApp(); toast('分類已刪除');
   } catch (e) { toast(e.message); }
 }
+function openBrandForm(id) {
+  const b = data('brands').find(x => x.id === id) || {};
+  openModal(`<h3>${id ? '編輯' : '新增'}廠牌</h3>
+    <label>廠牌ID</label>
+    <input class="readonly" value="${esc(b.brandId ?? '系統自動產生（從 0 開始）')}" readonly>
+    <label>廠牌名稱（必填，不可重複）</label>
+    <input id="br-name" value="${esc(b.name)}" placeholder="例如：Samsung、Kingston">
+    ${imageField('br-image', '廠牌圖片上傳與預覽', b.image)}
+    ${modalFoot('儲存', `saveBrand('${id || ''}')`)}`);
+}
+async function saveBrand(id) {
+  const body = { name: val('br-name'), image: val('br-image') };
+  if (!body.name) return modalError(new Error('請輸入廠牌名稱'));
+  await submitModal(
+    () => api('/api/brands' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body),
+    '廠牌已儲存');
+}
+async function deleteBrand(id, name) {
+  if (!confirm(`確定刪除廠牌「${name}」？\n若有零件使用此廠牌，系統會阻止刪除。`)) return;
+  try {
+    applyState(await api('/api/brands/' + id, 'DELETE'));
+    renderApp(); toast('廠牌已刪除');
+  } catch (e) { toast(e.message); }
+}
+function updatePartBrandPreview() {
+  const sel = document.getElementById('pt-brandId');
+  const img = document.getElementById('pt-brand-preview');
+  if (!sel || !img) return;
+  const brand = brandById(sel.value);
+  if (brand && brand.image) { img.src = brand.image; img.style.display = 'block'; }
+  else { img.src = ''; img.style.display = 'none'; }
+}
 function updatePartCategoryPreview() {
   const sel = document.getElementById('pt-categoryId');
   const img = document.getElementById('pt-category-preview');
@@ -945,13 +1006,16 @@ function updatePartCategoryPreview() {
 }
 function openPartForm(id) {
   const p = data('parts').find(x => x.id === id) || {};
-  const brands = [...new Set(data('parts').map(x => x.brand).filter(Boolean))];
   const suppliers = data('suppliers').map(s =>
     `<option value="${s.id}" ${p.supplierId === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('');
   const currentCat = partCategoryInfo(p);
   const legacyCategory = p.category && (!currentCat || !currentCat.id) ? p.category : '';
   const categoryOptions = data('categories').map(c =>
     `<option value="${c.id}" ${currentCat && currentCat.id === c.id ? 'selected' : ''}>${esc(c.categoryId)} - ${esc(c.name)}</option>`).join('');
+  const currentBrand = partBrandInfo(p);
+  const legacyBrand = p.brand && (!currentBrand || !currentBrand.id) ? p.brand : '';
+  const brandOptions = data('brands').map(b =>
+    `<option value="${b.id}" ${currentBrand && currentBrand.id === b.id ? 'selected' : ''}>${esc(b.brandId)} - ${esc(b.name)}</option>`).join('');
   openModal(`<h3>${id ? '編輯' : '新增'}零件</h3>
     <div class="grid2">
       <div><label>零件分類</label>
@@ -966,10 +1030,20 @@ function openPartForm(id) {
           onclick="lightbox(this.src)" alt="">
         ${!data('categories').length ? '<small class="hint">尚無分類，可先按「新增分類」建立。</small>' : ''}
       </div>
-      <div><label>廠牌</label><input id="pt-brand" list="brand-list" value="${esc(p.brand)}">
-        <datalist id="brand-list">${brands.map(b => `<option value="${esc(b)}">`).join('')}</datalist></div>
+      <div><label>廠牌</label>
+        <select id="pt-brandId" onchange="updatePartBrandPreview()">
+          <option value="" ${!currentBrand && !legacyBrand ? 'selected' : ''}>未指定廠牌</option>
+          ${legacyBrand ? `<option value="legacy:${esc(legacyBrand)}" selected>${esc(legacyBrand)}（舊廠牌）</option>` : ''}
+          ${brandOptions}
+        </select>
+        <img id="pt-brand-preview" class="img-preview"
+          src="${esc(currentBrand && currentBrand.image ? currentBrand.image : '')}"
+          style="display:${currentBrand && currentBrand.image ? 'block' : 'none'}"
+          onclick="lightbox(this.src)" alt="">
+        ${legacyBrand ? `<input type="hidden" id="pt-legacyBrandImage" value="${esc(p.brandImage || '')}">` : ''}
+        ${!data('brands').length ? '<small class="hint">尚無廠牌，可先按「新增廠牌」建立。</small>' : ''}
+      </div>
     </div>
-    ${imageField('pt-brandImage', '廠牌圖片上傳與預覽（同廠牌共用 Logo）', p.brandImage)}
     <div class="part-name-image-row">
       <div class="part-name-field"><label>零件名稱</label><input id="pt-name" value="${esc(p.name)}"></div>
       <div class="part-image-field">${imageField('pt-image', '零件圖片上傳與預覽', p.image)}</div>
@@ -987,11 +1061,16 @@ async function savePart(id) {
   const selected = val('pt-categoryId');
   const isLegacy = selected.startsWith('legacy:');
   const cat = isLegacy ? null : categoryById(selected);
+  const selectedBrand = val('pt-brandId');
+  const isLegacyBrand = selectedBrand.startsWith('legacy:');
+  const brand = isLegacyBrand ? null : brandById(selectedBrand);
   const body = { image: val('pt-image'),
     categoryId: isLegacy ? '' : selected,
     category: isLegacy ? selected.slice('legacy:'.length) : (cat ? cat.name : ''),
-    brand: val('pt-brand'),
-    brandImage: val('pt-brandImage'), name: val('pt-name'),
+    brandId: isLegacyBrand ? '' : selectedBrand,
+    brand: isLegacyBrand ? selectedBrand.slice('legacy:'.length) : (brand ? brand.name : ''),
+    brandImage: isLegacyBrand ? val('pt-legacyBrandImage') : (brand ? brand.image : ''),
+    name: val('pt-name'),
     price: numVal('pt-price'), safetyStock: numVal('pt-safetyStock'),
     supplierId: val('pt-supplierId'), note: val('pt-note') };
   await submitModal(() => api('/api/parts' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body), '零件已儲存');
