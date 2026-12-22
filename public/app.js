@@ -1660,27 +1660,27 @@ function viewParts() {
         ${suppliers.map(s => `<option value="${s.id}" ${partSupplierFilter === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('')}
       </select>
     </div>` +
-    (list.length ? `<table><thead><tr><th>零件圖示</th><th>零件分類</th><th>子分類</th>
-      <th>廠牌圖示</th><th>廠牌名稱</th><th>零件名稱</th>
-      <th>供應商名稱</th><th>零件單價</th>${showStockWarning ? '<th>庫存警示</th>' : ''}<th>操作</th></tr></thead>
+    (list.length ? `<div class="table-wrap"><table class="parts-table"><thead><tr><th class="col-part-icon">零件圖示</th><th class="col-part-category">零件分類</th><th>子分類</th>
+      <th class="col-brand-icon">廠牌圖示</th><th>廠牌名稱</th><th>零件名稱</th>
+      <th class="col-supplier-name">供應商名稱</th><th>零件單價</th>${showStockWarning ? '<th>庫存警示</th>' : ''}<th>操作</th></tr></thead>
       <tbody>${list.map(part => {
         const brand = partBrandInfo(part);
         const supplier = partSupplierInfo(part);
         const { main, child, legacy } = partCategorySelection(part);
         return `<tr>
-      <td>${thumb(part.image, 'sm')}</td>
-      <td>${esc(main ? main.name : legacy)}</td>
+      <td class="col-part-icon">${thumb(part.image, 'part-icon')}</td>
+      <td class="col-part-category">${esc(main ? main.name : legacy)}</td>
       <td>${esc(child ? child.name : '')}</td>
-      <td>${brand ? thumb(brand.image, 'sm') : ''}</td>
+      <td class="col-brand-icon">${brand ? thumb(brand.image, 'part-icon') : ''}</td>
       <td>${brand ? esc(brand.name) : ''}</td><td><b>${esc(part.name)}</b></td>
-      <td>${supplier ? esc(supplier.company) : ''}</td>
+      <td class="col-supplier-name">${supplier ? esc(supplier.company) : ''}</td>
       <td>${money(part.price)}</td>
       ${showStockWarning ? `<td>${stockWarningHtml(part)}</td>` : ''}
       <td>${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openPartForm('${part.id}')">編輯</button>
         <button class="btn danger small" onclick="deleteDoc('parts','${part.id}','確定刪除此零件？')">刪除</button></div>` : ''}</td></tr>`;
       }).join('')}
-      </tbody></table>` : '<div class="empty">尚無零件</div>') +
+      </tbody></table></div>` : '<div class="empty">尚無零件</div>') +
     `</div>
     <div id="parts-movements-panel" ${partsTab === 'movements' ? '' : 'hidden'}>
     <div class="section">
