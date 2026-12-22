@@ -1527,13 +1527,11 @@ function viewParts() {
       <select style="max-width:280px" onchange="partCategoryFilter=this.value;renderTab()">
         <option value="" ${!partCategoryFilter ? 'selected' : ''}>全部分類</option>
         ${categories.map(c => `<option value="${c.id}" ${partCategoryFilter === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-        <option value="__none__" ${partCategoryFilter === '__none__' ? 'selected' : ''}>未分類</option>
       </select>
       <label style="margin:0">供應商分類篩選</label>
       <select style="max-width:280px" onchange="partSupplierFilter=this.value;renderTab()">
         <option value="" ${!partSupplierFilter ? 'selected' : ''}>全部供應商</option>
         ${suppliers.map(s => `<option value="${s.id}" ${partSupplierFilter === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('')}
-        <option value="__none__" ${partSupplierFilter === '__none__' ? 'selected' : ''}>未指定供應商</option>
       </select>
     </div>` +
     (list.length ? `<table><thead><tr><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
