@@ -1341,6 +1341,52 @@ async function saveSupplier(id) {
 function categoryById(id) {
   return data('categories').find(c => c.id === id) || null;
 }
+/* 分類階層：主分類（無上層）與子分類（有上層分類）。
+ * orderedCategories 依階層排序（主分類後接其子分類，遞迴），
+ * 回傳 [{ cat, depth }]；上層不存在或循環的分類視為主分類不遺失。 */
+function orderedCategories() {
+  const cats = data('categories');
+  const ids = new Set(cats.map(c => c.id));
+  const childrenOf = new Map();
+  cats.forEach(c => {
+    const pid = c.parentId && ids.has(c.parentId) && c.parentId !== c.id
+      ? c.parentId : '';
+    if (!childrenOf.has(pid)) childrenOf.set(pid, []);
+    childrenOf.get(pid).push(c);
+  });
+  const out = [];
+  const seen = new Set();
+  const walk = (pid, depth) => {
+    (childrenOf.get(pid) || []).forEach(c => {
+      if (seen.has(c.id)) return;
+      seen.add(c.id);
+      out.push({ cat: c, depth });
+      walk(c.id, depth + 1);
+    });
+  };
+  walk('', 0);
+  cats.forEach(c => { if (!seen.has(c.id)) out.push({ cat: c, depth: 0 }); });
+  return out;
+}
+function categorySubtreeIds(id) {
+  const ids = new Set();
+  const walk = pid => {
+    if (!pid || ids.has(pid)) return;
+    ids.add(pid);
+    data('categories').filter(c => c.parentId === pid)
+      .forEach(c => walk(c.id));
+  };
+  walk(id);
+  return ids;
+}
+function categoryParentName(cat) {
+  const parent = cat && cat.parentId ? categoryById(cat.parentId) : null;
+  return parent ? parent.name : '';
+}
+function categoryIndentLabel(name, depth) {
+  return '\u00a0\u00a0\u00a0\u00a0'.repeat(depth) +
+    (depth ? '└ ' : '') + name;
+}
 function brandById(id) {
   return data('brands').find(b => b.id === id) || null;
 }
@@ -1437,8 +1483,9 @@ function viewParts() {
     const brand = partBrandInfo(part);
     const supplier = partSupplierInfo(part);
     if (partCategoryFilter === '__none__' && cat) return false;
+    // 選主分類時包含其子分類零件；選子分類只看該子分類（含其下層）
     if (partCategoryFilter && partCategoryFilter !== '__none__' &&
-        (!cat || cat.id !== partCategoryFilter)) return false;
+        (!cat || !categorySubtreeIds(partCategoryFilter).has(cat.id))) return false;
     if (partSupplierFilter === '__none__' && supplier) return false;
     if (partSupplierFilter && partSupplierFilter !== '__none__' &&
         (!supplier || supplier.id !== partSupplierFilter)) return false;
@@ -1446,6 +1493,7 @@ function viewParts() {
       ...part,
       partCode: part.partId ?? '',
       categoryName: cat ? cat.name : '',
+      categoryParentName: cat ? categoryParentName(cat) : '',
       categoryCode: cat ? cat.categoryId : '',
       brandName: brand ? brand.name : '',
       brandCode: brand ? brand.brandId : '',
@@ -1458,13 +1506,17 @@ function viewParts() {
   const moves = (S.data.stockMovements || []).slice(-20).reverse();
   const totalCategoryPages = categoryTotalPages();
   clampCategoryPage();
-  const pagedCategories = categories.slice(
+  const orderedCats = orderedCategories();
+  const pagedCategories = orderedCats.slice(
     (categoryPage - 1) * CATEGORY_PAGE_SIZE,
     categoryPage * CATEGORY_PAGE_SIZE);
   const categoryPagination = categoryPaginationHtml(totalCategoryPages);
-  const categoryRows = pagedCategories.map(c => {
+  const categoryRows = pagedCategories.map(({ cat: c, depth }) => {
+    const parentName = categoryParentName(c);
     return `<tr><td>${thumb(c.image)}</td><td>${esc(c.categoryId)}</td>
-      <td><b>${esc(c.name)}</b></td>
+      <td style="padding-left:${12 + depth * 28}px">${depth ? '└ ' : ''}<b>${esc(c.name)}</b>
+        <span class="badge">${depth ? '子分類' : '主分類'}</span></td>
+      <td>${esc(parentName || '—')}</td>
       <td>${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openCategoryForm('${c.id}')">編輯</button>
         <button class="btn danger small" onclick="deleteCategory('${c.id}','${esc(c.name)}')">刪除</button></div>` : ''}</td></tr>`;
@@ -1509,7 +1561,7 @@ function viewParts() {
       <div class="section">
         <h3>分類管理</h3>
         ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類ID</th><th>分類名稱</th>
-          <th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>${categoryPagination}`
+          <th>上層分類</th><th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>${categoryPagination}`
           : '<div class="empty">尚無分類，請按「新增分類」建立</div>'}
       </div>
     </div>
@@ -1526,7 +1578,7 @@ function viewParts() {
       <label style="margin:0">零件分類篩選</label>
       <select style="max-width:280px" onchange="partCategoryFilter=this.value;renderTab()">
         <option value="" ${!partCategoryFilter ? 'selected' : ''}>全部分類</option>
-        ${categories.map(c => `<option value="${c.id}" ${partCategoryFilter === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+        ${orderedCategories().map(({ cat: c, depth }) => `<option value="${c.id}" ${partCategoryFilter === c.id ? 'selected' : ''}>${esc(categoryIndentLabel(c.name, depth))}</option>`).join('')}
       </select>
       <label style="margin:0">供應商分類篩選</label>
       <select style="max-width:280px" onchange="partSupplierFilter=this.value;renderTab()">
@@ -1576,29 +1628,46 @@ async function clearStockMovements() {
 }
 function openCategoryForm(id) {
   const c = data('categories').find(x => x.id === id) || {};
+  // 上層分類不能選自己或自己的子分類，避免循環
+  const excluded = id ? categorySubtreeIds(id) : new Set();
+  const parentOptions = orderedCategories()
+    .filter(({ cat }) => !excluded.has(cat.id))
+    .map(({ cat, depth }) => `<option value="${cat.id}" ${c.parentId === cat.id ? 'selected' : ''}>${esc(categoryIndentLabel(cat.name, depth))}</option>`)
+    .join('');
   openModal(`<h3>${id ? '編輯' : '新增'}分類</h3>
     <label>分類ID</label>
     <input class="readonly" value="${esc(c.categoryId ?? '系統自動產生（從 0 開始）')}" readonly>
     <label>分類名稱（必填，不可重複）</label>
     <input id="cat-name" value="${esc(c.name)}" placeholder="例如：SSD、記憶體">
+    <label>上層分類</label>
+    <select id="cat-parentId">
+      <option value="" ${!c.parentId ? 'selected' : ''}>無上層（主分類）</option>
+      ${parentOptions}
+    </select>
+    <small class="hint">選其他分類時，本分類會成為其子分類；不能選自己或自己的子分類。</small>
     ${imageField('cat-image', '分類圖片上傳與預覽', c.image)}
     ${modalFoot('儲存', `saveCategory('${id || ''}')`)}`);
 }
 async function saveCategory(id) {
-  const body = { name: val('cat-name'), image: val('cat-image') };
+  const body = { name: val('cat-name'), image: val('cat-image'),
+    parentId: val('cat-parentId') };
   if (!body.name) return modalError(new Error('請輸入分類名稱'));
   const saved = await submitModal(
     () => api('/api/categories' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body),
     '分類已儲存');
   if (saved) {
-    // 新增分類後跳到最後一頁顯示新分類；編輯則維持目前頁並確保不超出範圍
-    categoryPage = id ? categoryPage : categoryTotalPages();
+    // 跳到儲存分類在階層清單所在頁（子分類會排在上層分類下方）
+    const idx = saved.item
+      ? orderedCategories().findIndex(({ cat }) => cat.id === saved.item.id)
+      : -1;
+    categoryPage = idx >= 0
+      ? Math.floor(idx / CATEGORY_PAGE_SIZE) + 1 : categoryPage;
     clampCategoryPage();
     renderTab();
   }
 }
 async function deleteCategory(id, name) {
-  if (!confirm(`確定刪除分類「${name}」？\n若有零件使用此分類，系統會阻止刪除。`)) return;
+  if (!confirm(`確定刪除分類「${name}」？\n若有子分類或零件使用此分類，系統會阻止刪除。`)) return;
   try {
     applyState(await api('/api/categories/' + id, 'DELETE'));
     if (partCategoryFilter === id) partCategoryFilter = '';
@@ -1660,8 +1729,8 @@ function openPartForm(id) {
     `<option value="${s.id}" ${p.supplierId === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('');
   const currentCat = partCategoryInfo(p);
   const legacyCategory = p.category && (!currentCat || !currentCat.id) ? p.category : '';
-  const categoryOptions = data('categories').map(c =>
-    `<option value="${c.id}" ${currentCat && currentCat.id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const categoryOptions = orderedCategories().map(({ cat: c, depth }) =>
+    `<option value="${c.id}" ${currentCat && currentCat.id === c.id ? 'selected' : ''}>${esc(categoryIndentLabel(c.name, depth))}</option>`).join('');
   const currentBrand = partBrandInfo(p);
   const legacyBrand = p.brand && (!currentBrand || !currentBrand.id) ? p.brand : '';
   const brandOptions = data('brands').map(b =>

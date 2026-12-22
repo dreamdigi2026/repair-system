@@ -91,9 +91,29 @@ function normalizeCategory(c) {
       ? c.categoryId : makeCategoryId(),
     name: str(c.name),
     image: str(c.image),
+    // 上層分類內部 id；空字串＝主分類，有值＝該分類的子分類
+    parentId: str(c.parentId),
     createdAt: c.createdAt || now(),
     updatedAt: c.updatedAt || c.createdAt || now()
   };
+}
+/* 清理無效上層分類：上層不存在、選自己或形成循環時改回主分類，
+ * 舊分類沒有 parentId 時預設主分類，資料不遺失。 */
+function sanitizeCategoryParents() {
+  const byId = new Map((state.categories || []).map(c => [c.id, c]));
+  (state.categories || []).forEach(cat => {
+    if (!cat.parentId || cat.parentId === cat.id || !byId.has(cat.parentId)) {
+      cat.parentId = '';
+      return;
+    }
+    const seen = new Set([cat.id]);
+    let cur = byId.get(cat.parentId);
+    while (cur) {
+      if (seen.has(cur.id)) { cat.parentId = ''; return; }
+      seen.add(cur.id);
+      cur = cur.parentId ? byId.get(cur.parentId) : null;
+    }
+  });
 }
 /* 依建立順序（清單順序）把分類ID 重新排成 0、1、2…，確保連續不跳號 */
 function renumberCategories() {
@@ -118,6 +138,7 @@ function migrateCategories() {
   });
   // 舊版 cat＋數字 ID（含重複／跳號）依建立順序轉換為 0、1、2…
   renumberCategories();
+  sanitizeCategoryParents();
   if (JSON.stringify(state.categories) !== before) changed = true;
   state.parts.forEach(part => {
     let cat = part.categoryId
@@ -1393,6 +1414,23 @@ async function handleApi(req, res, url) {
       if (image.length > 2 * 1024 * 1024) bad('分類圖片檔案太大，請縮小後再上傳');
       return image;
     };
+    const validateCategoryParent = (parentId, selfId) => {
+      const pid = str(parentId);
+      if (!pid) return '';
+      if (pid === selfId) bad('上層分類不能選自己');
+      const parent = state.categories.find(c => c.id === pid);
+      if (!parent) bad('上層分類不存在，請重新選擇上層分類');
+      // 不能選自己的子分類（沿上層往上走會回到自己）避免循環
+      const seen = new Set();
+      let cur = parent;
+      while (cur && !seen.has(cur.id)) {
+        if (cur.id === selfId) bad('上層分類不能選自己的子分類');
+        seen.add(cur.id);
+        cur = cur.parentId
+          ? state.categories.find(c => c.id === cur.parentId) : null;
+      }
+      return pid;
+    };
     const validateCategoryName = (name, excludeId) => {
       if (!name) bad('請輸入分類名稱');
       if (state.categories.some(c => c.id !== excludeId &&
@@ -1405,7 +1443,8 @@ async function handleApi(req, res, url) {
       validateCategoryName(name, '');
       const cat = normalizeCategory({
         name,
-        image: validateCategoryImage(str(body.image))
+        image: validateCategoryImage(str(body.image)),
+        parentId: validateCategoryParent(body.parentId, '')
       });
       state.categories.push(cat);
       await save();
@@ -1419,6 +1458,9 @@ async function handleApi(req, res, url) {
       // 分類ID（id 與 categoryId）唯讀：忽略請求夾帶的變更
       cat.name = name;
       cat.image = validateCategoryImage(str(body.image));
+      if (body.parentId !== undefined) {
+        cat.parentId = validateCategoryParent(body.parentId, cat.id);
+      }
       cat.updatedAt = now();
       // 分類改名時同步零件上的分類名稱快照
       state.parts.forEach(part => {
@@ -1428,6 +1470,10 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { ok: true, item: cat, ...statePayload(me, req) });
     }
     if (method === 'DELETE') {
+      const children = state.categories.filter(c => c.parentId === cat.id);
+      if (children.length) {
+        bad(`此分類尚有 ${children.length} 個子分類，請先把子分類改到其他上層分類或刪除子分類後再刪除`);
+      }
       const used = state.parts.filter(part =>
         part.categoryId === cat.id || (!part.categoryId && str(part.category) === cat.name));
       if (used.length) {
