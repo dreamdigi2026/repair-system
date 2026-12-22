@@ -29,6 +29,12 @@ label{font-size:13px;color:#4a5a68;display:block;margin:10px 0 4px}
 /* 主畫面 */
 header{background:#123a5f;color:#fff;padding:12px 18px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
 header .title{font-weight:700;font-size:18px}
+header .title-wrap{display:flex;gap:10px;align-items:center;min-width:0}
+header .site-desc{font-size:12px;opacity:.85;margin-top:2px;word-break:break-word}
+.site-icon{width:40px;height:40px;object-fit:cover;border-radius:10px;background:rgba(255,255,255,.16);flex:none}
+.site-icon.login{display:block;width:72px;height:72px;border-radius:16px;margin:0 auto 12px;background:#eef2f6}
+.settings-section{max-width:640px}
+.settings-section textarea{resize:vertical}
 header .who{font-size:13px;opacity:.9;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 header .btn{background:rgba(255,255,255,.16)}
 nav{display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px;background:#fff;border-bottom:1px solid #dde5ec;position:sticky;top:0;z-index:5}

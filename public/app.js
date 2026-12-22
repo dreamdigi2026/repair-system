@@ -1,9 +1,11 @@
 'use strict';
 const TAB_LABELS = {
   dashboard: '總覽', repairManage: '維修單管理', repairs: '維修工單', customers: '客戶', suppliers: '供應商',
-  parts: '零件庫存', purchases: '進貨', sales: '銷貨', reports: '報表', users: '使用者'
+  parts: '零件庫存', purchases: '進貨', sales: '銷貨', reports: '報表', users: '使用者', settings: '設定'
 };
 const ALL_TABS = Object.keys(TAB_LABELS);
+const DEFAULT_SITE = { siteName: '電腦維修進銷存系統', siteDescription: '公開版・請登入後使用', siteIcon: '' };
+let SITE = { ...DEFAULT_SITE };  // 公開網站品牌資訊（名稱／說明／圖示）
 let S = null;          // server state payload
 let currentTab = 'dashboard';
 let searchText = '';
@@ -31,14 +33,52 @@ async function api(path, method, body) {
   if (!r.ok) throw new Error(j.error || '操作失敗');
   return j;
 }
+/* 套用一般設定：頁面標題、favicon、meta description */
+function applySiteSettings(site) {
+  if (!site || typeof site !== 'object') return;
+  SITE = {
+    siteName: String(site.siteName || '').trim() || DEFAULT_SITE.siteName,
+    siteDescription: String(site.siteDescription == null ? DEFAULT_SITE.siteDescription : site.siteDescription).trim(),
+    siteIcon: String(site.siteIcon || '').trim()
+  };
+  document.title = SITE.siteName;
+  let meta = document.querySelector('meta[name="description"]');
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.name = 'description';
+    document.head.appendChild(meta);
+  }
+  meta.content = SITE.siteDescription;
+  let favicon = document.querySelector('link[rel="icon"]');
+  if (SITE.siteIcon) {
+    if (!favicon) {
+      favicon = document.createElement('link');
+      favicon.rel = 'icon';
+      document.head.appendChild(favicon);
+    }
+    favicon.href = SITE.siteIcon;
+  } else if (favicon) {
+    favicon.remove();
+  }
+}
+async function loadSiteSettings() {
+  try {
+    const j = await api('/api/site');
+    applySiteSettings(j.site);
+  } catch (e) { /* 讀不到品牌資訊時沿用預設名稱，不阻擋登入 */ }
+}
 function applyState(j) {
+  if (j && j.site) applySiteSettings(j.site);
+  if (j && j.data && j.data.settings) applySiteSettings(j.data.settings);
   if (j && j.user) {
     S = j;
     if (!S.tabs.includes(currentTab)) currentTab = S.tabs[0];
   }
 }
 async function refresh() {
+  await loadSiteSettings();
   const j = await api('/api/state');
+  if (j.site) applySiteSettings(j.site);
   if (j.needsSetup) return renderSetup();
   if (j.needsLogin) return renderLogin();
   applyState(j);
@@ -55,9 +95,9 @@ function lightbox(src) {
   document.body.appendChild(d);
 }
 /* 圖片上傳：縮小後轉 base64，存入隱藏欄位並預覽 */
-function imageField(id, label, current) {
+function imageField(id, label, current, maxSize) {
   return `<label>${label}</label>
-    <input type="file" accept="image/*" onchange="pickImage(this,'${id}')">
+    <input type="file" accept="image/*" data-max="${maxSize || 800}" onchange="pickImage(this,'${id}')">
     <input type="hidden" id="${id}" value="${esc(current || '')}">
     <img id="${id}-preview" class="img-preview" src="${esc(current || '')}"
       style="display:${current ? 'block' : 'none'}" onclick="lightbox(this.src)" alt="">
@@ -73,7 +113,7 @@ function pickImage(input, id) {
   if (!file) return;
   const img = new Image();
   img.onload = () => {
-    const max = 800;
+    const max = Number(input.dataset && input.dataset.max) || 800;
     const scale = Math.min(1, max / Math.max(img.width, img.height));
     const c = document.createElement('canvas');
     c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
@@ -117,7 +157,9 @@ async function submitModal(fn, okMsg) {
 /* ---------- 登入 / 首次設定 / 忘記密碼 ---------- */
 function loginShell(inner) {
   $('#app').innerHTML = `<div class="login-wrap"><div class="login-card">
-    <h1>電腦維修進銷存系統</h1><div class="sub">公開版・請登入後使用</div>${inner}
+    ${SITE.siteIcon ? `<img class="site-icon login" src="${esc(SITE.siteIcon)}" alt="">` : ''}
+    <h1>${esc(SITE.siteName)}</h1>
+    ${SITE.siteDescription ? `<div class="sub">${esc(SITE.siteDescription)}</div>` : '<div class="sub"></div>'}${inner}
     </div></div>`;
 }
 function renderSetup() {
@@ -257,7 +299,11 @@ function renderApp() {
   const permLabel = S.user.permission === 9 ? '權限 9・後臺管理者' : '權限 1・客戶';
   $('#app').innerHTML = `
     <header>
-      <div class="title">電腦維修進銷存系統</div>
+      <div class="title-wrap">
+        ${SITE.siteIcon ? `<img class="site-icon" src="${esc(SITE.siteIcon)}" alt="">` : ''}
+        <div><div class="title">${esc(SITE.siteName)}</div>
+        ${SITE.siteDescription ? `<div class="site-desc">${esc(SITE.siteDescription)}</div>` : ''}</div>
+      </div>
       <div class="who"><span>${esc(S.user.username)}（${permLabel}）</span>
         <button class="btn small" onclick="openTabPicker()">選擇分頁</button>
         <button class="btn small" onclick="doLogout()">登出</button></div>
@@ -284,7 +330,7 @@ function renderTab(keepFocus) {
   const views = {
     dashboard: viewDashboard, repairManage: viewRepairManage, repairs: viewRepairs, customers: viewCustomers,
     suppliers: viewSuppliers, parts: viewParts, purchases: viewPurchases,
-    sales: viewSales, reports: viewReports, users: viewUsers
+    sales: viewSales, reports: viewReports, users: viewUsers, settings: viewSettings
   };
   el.innerHTML = (views[currentTab] || viewDashboard)();
   if (keepFocus) {
@@ -315,6 +361,43 @@ async function saveTabs() {
   const tabs = [...document.querySelectorAll('.tab-check:checked')].map(c => c.value);
   if (!tabs.length) return modalError(new Error('至少選擇一個分頁'));
   await submitModal(() => api('/api/me/tabs', 'POST', { tabs }), '分頁選擇已儲存');
+}
+
+/* ---------- 設定（一般設定，僅權限 9） ---------- */
+function viewSettings() {
+  if (!isAdmin()) return '<div class="empty">權限 1 客戶不能查看設定</div>';
+  const st = (S.data && S.data.settings) || SITE;
+  return `<div class="toolbar"><h2>設定</h2></div>
+    <div class="section settings-section">
+      <h3>一般設定</h3>
+      <p><small class="hint">儲存後立即套用：網站名稱顯示在頁面標題、登入頁與主畫面標題，網站說明顯示在標題下方，網站圖示設為 favicon 並顯示在標題旁。</small></p>
+      <label>網站名稱</label>
+      <input id="st-site-name" maxlength="80" value="${esc(st.siteName || '')}" placeholder="電腦維修進銷存系統">
+      <label>網站說明</label>
+      <textarea id="st-site-description" rows="3" maxlength="300" placeholder="公開版・請登入後使用">${esc(st.siteDescription || '')}</textarea>
+      ${imageField('st-site-icon', '網站圖示與預覽', st.siteIcon || '', 256)}
+      <div id="settings-error"></div>
+      <div class="actions" style="margin-top:16px">
+        <button class="btn" onclick="saveSettings()">儲存設定</button>
+      </div>
+    </div>`;
+}
+async function saveSettings() {
+  try {
+    const j = await api('/api/settings', 'PUT', {
+      siteName: val('st-site-name'),
+      siteDescription: val('st-site-description'),
+      siteIcon: val('st-site-icon')
+    });
+    applyState(j);
+    if (j.settings) applySiteSettings(j.settings);
+    renderApp();
+    toast('一般設定已儲存');
+  } catch (e) {
+    const el = $('#settings-error');
+    if (el) el.innerHTML = `<div class="error">${esc(e.message)}</div>`;
+    else toast(e.message);
+  }
 }
 
 /* ---------- 總覽 ---------- */

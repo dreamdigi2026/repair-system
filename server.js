@@ -14,14 +14,20 @@ const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const TABS = ['dashboard', 'repairManage', 'repairs', 'customers', 'suppliers', 'parts', 'purchases', 'sales', 'reports', 'users'];
+const TABS = ['dashboard', 'repairManage', 'repairs', 'customers', 'suppliers', 'parts', 'purchases', 'sales', 'reports', 'users', 'settings'];
 const DEFAULT_TABS_1 = ['repairManage'];
 const DEFAULT_TABS_9 = TABS.slice();
+const DEFAULT_SETTINGS = {
+  siteName: '電腦維修進銷存系統',
+  siteDescription: '公開版・請登入後使用',
+  siteIcon: ''
+};
 
 function emptyState() {
   return {
     users: [], sessions: [], customers: [], suppliers: [], categories: [], brands: [], parts: [],
-    purchases: [], sales: [], repairs: [], repairSheets: [], stockMovements: [], resetRequests: []
+    purchases: [], sales: [], repairs: [], repairSheets: [], stockMovements: [], resetRequests: [],
+    settings: { ...DEFAULT_SETTINGS }
   };
 }
 
@@ -294,6 +300,37 @@ function migrateParts() {
   return changed;
 }
 
+/* 一般設定：網站名稱／網站說明／網站圖示。舊資料無 settings 時補預設值；
+ * 既有權限 9 帳號第一次升級時自動加入「設定」分頁（之後可自行在選擇分頁隱藏，
+ * 以 settingsTabAdded 旗標避免每次啟動又加回來）。 */
+function normalizeSettings(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  return {
+    siteName: String(s.siteName || '').trim() || DEFAULT_SETTINGS.siteName,
+    siteDescription: String(s.siteDescription == null ? DEFAULT_SETTINGS.siteDescription : s.siteDescription).trim(),
+    siteIcon: String(s.siteIcon || '').trim()
+  };
+}
+function migrateSettings() {
+  let changed = false;
+  const before = JSON.stringify(state.settings || null);
+  state.settings = normalizeSettings(state.settings);
+  if (JSON.stringify(state.settings) !== before) changed = true;
+  (state.users || []).forEach(u => {
+    if (u.permission === 9 && !u.settingsTabAdded) {
+      if (Array.isArray(u.tabs) && u.tabs.length && !u.tabs.includes('settings')) {
+        u.tabs = TABS.filter(t => u.tabs.includes(t) || t === 'settings');
+      }
+      u.settingsTabAdded = true;
+      changed = true;
+    }
+  });
+  return changed;
+}
+function publicSiteSettings() {
+  return { ...normalizeSettings(state.settings) };
+}
+
 /* ---------- 儲存層 ---------- */
 let state = emptyState();
 let pgPool = null;
@@ -316,7 +353,8 @@ async function initStorage() {
     const migratedBrands = migrateBrands();
     const migratedSuppliers = migrateSuppliers();
     const migratedParts = migrateParts();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts) await save();
+    const migratedSettings = migrateSettings();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings) await save();
     console.log('資料儲存：Neon Postgres');
   } else {
     try {
@@ -327,7 +365,8 @@ async function initStorage() {
     const migratedBrands = migrateBrands();
     const migratedSuppliers = migrateSuppliers();
     const migratedParts = migrateParts();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts) save();
+    const migratedSettings = migrateSettings();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings) save();
     console.log('資料儲存：本機 JSON 檔 ' + DATA_FILE);
   }
 }
@@ -587,6 +626,10 @@ function statePayload(user) {
     data.users = state.users.map(publicUser);
     if (user.permission === 9) data.resetRequests = state.resetRequests;
   }
+  // 一般設定只回傳給權限 9 且已選擇「設定」分頁的管理者；權限 1 不回傳設定資料
+  if (user.permission === 9 && tabs.includes('settings')) {
+    data.settings = publicSiteSettings();
+  }
   if (tabs.includes('parts')) data.stockMovements = state.stockMovements.slice(-200);
   // 管理者操作進貨/銷貨/工單/新增維修選擇客戶時需要選項清單，即使該分頁被隱藏
   if (user.permission === 9) {
@@ -680,11 +723,41 @@ async function handleApi(req, res, url) {
   const method = req.method;
   const body = method === 'GET' ? {} : await readBody(req);
 
+  // 公開網站品牌資訊（名稱／說明／圖示）：供登入頁、頁面標題與 favicon 套用；
+  // 這是公開顯示資訊，不含任何帳號或業務資料，修改仍限權限 9（見 /api/settings）。
+  if (seg === 'site' && method === 'GET') {
+    return sendJson(res, 200, { site: publicSiteSettings() });
+  }
+
   if (seg === 'state' && method === 'GET') {
-    if (!state.users.length) return sendJson(res, 200, { needsSetup: true });
+    if (!state.users.length) return sendJson(res, 200, { needsSetup: true, site: publicSiteSettings() });
     const user = currentUser(req);
-    if (!user) return sendJson(res, 200, { needsLogin: true });
+    if (!user) return sendJson(res, 200, { needsLogin: true, site: publicSiteSettings() });
     return sendJson(res, 200, statePayload(user));
+  }
+
+  /* 一般設定（權限 9；權限 1 不能查看或修改，state 也不回傳設定資料） */
+  if (seg === 'settings') {
+    const me = requireAdmin(req);
+    if (method === 'GET' && !id) {
+      return sendJson(res, 200, { ok: true, settings: publicSiteSettings() });
+    }
+    if ((method === 'PUT' || method === 'POST') && !id) {
+      const siteName = str(body.siteName);
+      const siteDescription = str(body.siteDescription);
+      const siteIcon = str(body.siteIcon);
+      if (!siteName) bad('請輸入網站名稱');
+      if (siteName.length > 80) bad('網站名稱太長，請控制在 80 個字元以內');
+      if (siteDescription.length > 300) bad('網站說明太長，請控制在 300 個字元以內');
+      if (siteIcon && !/^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(siteIcon)) {
+        bad('網站圖示格式不正確，請重新上傳圖片');
+      }
+      if (siteIcon.length > 2 * 1024 * 1024) bad('網站圖示檔案太大，請縮小後再上傳');
+      state.settings = { siteName, siteDescription, siteIcon };
+      await save();
+      return sendJson(res, 200, { ok: true, settings: publicSiteSettings(), site: publicSiteSettings(), ...statePayload(me) });
+    }
+    throw new HttpError(404, '找不到操作');
   }
 
   if (seg === 'setup' && method === 'POST') {
@@ -695,7 +768,7 @@ async function handleApi(req, res, url) {
     const user = {
       id: uid(), username, passwordHash: hashSecret(password),
       recoveryHash: hashSecret(recoveryCode.toUpperCase()),
-      permission: 9, tabs: DEFAULT_TABS_9.slice(), createdAt: now()
+      permission: 9, tabs: DEFAULT_TABS_9.slice(), settingsTabAdded: true, createdAt: now()
     };
     state.users.push(user);
     startSession(res, user);
@@ -805,7 +878,7 @@ async function handleApi(req, res, url) {
       const user = {
         id: uid(), username, passwordHash: hashSecret(password),
         recoveryHash: hashSecret(recoveryCode.toUpperCase()),
-        permission, tabs: cleanTabs(body.tabs, permission), createdAt: now()
+        permission, tabs: cleanTabs(body.tabs, permission), settingsTabAdded: true, createdAt: now()
       };
       state.users.push(user);
       await save();
@@ -823,6 +896,10 @@ async function handleApi(req, res, url) {
       }
       target.username = username;
       target.tabs = cleanTabs(body.tabs || target.tabs, target.permission);
+      if (target.permission === 9 && !target.settingsTabAdded) {
+        if (!target.tabs.includes('settings')) target.tabs = TABS.filter(t => target.tabs.includes(t) || t === 'settings');
+        target.settingsTabAdded = true;
+      }
       if (body.password) {
         if (String(body.password).length < 6) bad('密碼至少 6 個字元');
         target.passwordHash = hashSecret(String(body.password));
@@ -837,6 +914,10 @@ async function handleApi(req, res, url) {
       }
       target.permission = num(body.permission);
       target.tabs = cleanTabs(target.tabs, target.permission);
+      if (target.permission === 9 && !target.settingsTabAdded) {
+        if (!target.tabs.includes('settings')) target.tabs = TABS.filter(t => target.tabs.includes(t) || t === 'settings');
+        target.settingsTabAdded = true;
+      }
       await save();
       return sendJson(res, 200, { ok: true, ...statePayload(me) });
     }
