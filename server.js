@@ -227,6 +227,39 @@ function migrateBrands() {
   return changed;
 }
 
+/* 供應商公司ID：純數字、從 0 開始依建立順序排列（0、1、2…），
+ * 不參雜英文，系統自動產生、唯讀且唯一。供應商內部連結仍用 id，
+ * 進貨／零件以 supplierId 連結，重新編號不影響連結；既有供應商
+ * 啟動時依建立順序（清單順序）自動編號並寫回儲存。 */
+function makeCompanyId() {
+  const ids = (state.suppliers || [])
+    .map(x => x.companyId)
+    .filter(v => Number.isInteger(v) && v >= 0);
+  return ids.length ? Math.max(...ids) + 1 : 0;
+}
+function normalizeSupplier(x) {
+  const supplier = x || {};
+  return {
+    ...supplier,
+    id: supplier.id || uid(),
+    companyId: Number.isInteger(supplier.companyId) && supplier.companyId >= 0
+      ? supplier.companyId : makeCompanyId()
+  };
+}
+/* 依建立順序（清單順序）把公司ID 重新排成 0、1、2…，確保連續不跳號 */
+function renumberSuppliers() {
+  (state.suppliers || []).forEach((x, i) => { x.companyId = i; });
+}
+function migrateSuppliers() {
+  let changed = false;
+  if (!Array.isArray(state.suppliers)) { state.suppliers = []; changed = true; }
+  const before = JSON.stringify(state.suppliers);
+  state.suppliers = state.suppliers.map(normalizeSupplier);
+  renumberSuppliers();
+  if (JSON.stringify(state.suppliers) !== before) changed = true;
+  return changed;
+}
+
 /* ---------- 儲存層 ---------- */
 let state = emptyState();
 let pgPool = null;
@@ -247,7 +280,8 @@ async function initStorage() {
     const migrated = migrateRepairSheets();
     const migratedCats = migrateCategories();
     const migratedBrands = migrateBrands();
-    if (migrated || migratedCats || migratedBrands) await save();
+    const migratedSuppliers = migrateSuppliers();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers) await save();
     console.log('資料儲存：Neon Postgres');
   } else {
     try {
@@ -256,7 +290,8 @@ async function initStorage() {
     const migrated = migrateRepairSheets();
     const migratedCats = migrateCategories();
     const migratedBrands = migrateBrands();
-    if (migrated || migratedCats || migratedBrands) save();
+    const migratedSuppliers = migrateSuppliers();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers) save();
     console.log('資料儲存：本機 JSON 檔 ' + DATA_FILE);
   }
 }
@@ -1013,7 +1048,9 @@ async function handleApi(req, res, url) {
       return o;
     };
     if (method === 'POST' && !id) {
-      const o = { id: uid(), ...(seg === 'parts' ? { quantity: 0 } : {}), ...pick(body), createdAt: now() };
+      // 供應商公司ID 系統自動產生（純數字從 0 開始）；pick 不含 companyId，請求夾帶會被忽略
+      const o = { id: uid(), ...(seg === 'parts' ? { quantity: 0 } : {}),
+        ...(seg === 'suppliers' ? { companyId: makeCompanyId() } : {}), ...pick(body), createdAt: now() };
       validate(o);
       resolvePartCategory(o);
       resolvePartBrand(o);
@@ -1031,6 +1068,10 @@ async function handleApi(req, res, url) {
       resolvePartCategory(updated);
       resolvePartBrand(updated);
       Object.assign(item, updated);
+      // 公司ID 唯讀：pick 不含 companyId，編輯保留原編號；舊資料缺編號時補下一個號碼
+      if (seg === 'suppliers' && !(Number.isInteger(item.companyId) && item.companyId >= 0)) {
+        item.companyId = makeCompanyId();
+      }
       if (seg === 'parts') {
         if (item.quantity !== beforeQty) moveStock(item, 0, '盤點調整', '');
       }
@@ -1039,6 +1080,8 @@ async function handleApi(req, res, url) {
     }
     if (method === 'DELETE') {
       state[seg] = list.filter(x => x.id !== id);
+      // 刪除供應商後公司ID 重新排成 0、1、2…，不跳號；內部 id 連結不受影響
+      if (seg === 'suppliers') renumberSuppliers();
       await save();
       return sendJson(res, 200, { ok: true, ...statePayload(me) });
     }

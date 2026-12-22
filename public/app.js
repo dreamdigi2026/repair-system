@@ -798,8 +798,8 @@ async function saveCustomer(id) {
 function viewSuppliers() {
   const list = data('suppliers').filter(matchSearch);
   return toolbar('供應商', `<button class="btn" onclick="openSupplierForm()">新增供應商</button>`) +
-    (list.length ? `<table><thead><tr><th>公司名稱</th><th>公司電話</th><th>手機號碼</th><th>Line ID</th><th>公司地址</th><th>聯絡人</th><th>操作</th></tr></thead>
-      <tbody>${list.map(s => `<tr><td><b>${esc(s.company)}</b></td><td>${esc(s.companyPhone)}</td>
+    (list.length ? `<table><thead><tr><th>公司ID</th><th>公司名稱</th><th>公司電話</th><th>手機號碼</th><th>Line ID</th><th>公司地址</th><th>聯絡人</th><th>操作</th></tr></thead>
+      <tbody>${list.map(s => `<tr><td>${esc(s.companyId ?? '')}</td><td><b>${esc(s.company)}</b></td><td>${esc(s.companyPhone)}</td>
       <td>${s.mobile ? `<a href="tel:${esc(s.mobile)}">${esc(s.mobile)}</a>` : ''}</td>
       <td>${esc(s.lineId)}</td><td>${esc(s.address)}</td><td>${esc(s.contact)}</td>
       <td>${isAdmin() ? `<div class="actions">
@@ -810,6 +810,8 @@ function viewSuppliers() {
 function openSupplierForm(id) {
   const s = data('suppliers').find(x => x.id === id) || {};
   openModal(`<h3>${id ? '編輯' : '新增'}供應商</h3>
+    <label>公司ID</label>
+    <input class="readonly" value="${esc(s.companyId ?? '系統自動產生（從 0 開始）')}" readonly>
     <label>公司名稱</label><input id="sp-company" value="${esc(s.company)}">
     <div class="grid2">
       <div><label>公司電話</label><input id="sp-companyPhone" value="${esc(s.companyPhone)}"></div>
