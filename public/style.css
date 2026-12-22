@@ -36,7 +36,7 @@ header .site-desc{font-size:12px;opacity:.85;margin-top:2px;word-break:break-wor
 .settings-section{max-width:640px}
 .settings-section textarea{resize:vertical}
 .section[hidden]{display:none}
-#parts-brands-panel[hidden],#parts-filter-panel[hidden],#parts-movements-panel[hidden]{display:none}
+#parts-categories-panel[hidden],#parts-brands-panel[hidden],#parts-filter-panel[hidden],#parts-movements-panel[hidden]{display:none}
 .ip-management-section{max-width:none}
 /* 分頁切換（IP管理／零件庫存廠牌管理・零件分類篩選・庫存異動紀錄）與統計期間切換，手機可點選 */
 .segmented{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}

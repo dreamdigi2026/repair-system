@@ -11,7 +11,7 @@ let currentTab = 'dashboard';
 let searchText = '';
 let partCategoryFilter = '';
 let partSupplierFilter = '';
-let partsTab = 'filter';          // 零件庫存分頁：brands 廠牌管理／filter 零件分類篩選（預設）／movements 庫存異動紀錄
+let partsTab = 'filter';          // 零件庫存分頁：categories 分類管理／brands 廠牌管理／filter 零件分類篩選（預設）／movements 庫存異動紀錄
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
 let ipManagementTab = 'logs';     // IP管理分頁：logs 登入紀錄（預設）／counts IP登入次數／stats IP流量統計／blocked IP封鎖清單
 let ipStatsPeriod = 'weekly';     // IP流量統計期間：weekly 每週／monthly 每月／yearly 每年
@@ -1368,7 +1368,7 @@ function stockWarningHtml(part) {
     ? `<span class="badge warn">庫存不足（${quantity}）</span>` : '';
 }
 function changePartsTab(tab) {
-  partsTab = ['brands', 'filter', 'movements'].includes(tab) ? tab : 'filter';
+  partsTab = ['categories', 'brands', 'filter', 'movements'].includes(tab) ? tab : 'filter';
   renderTab();
 }
 function viewParts() {
@@ -1415,24 +1415,35 @@ function viewParts() {
         <button class="btn danger small" onclick="deleteBrand('${b.id}','${esc(b.name)}')">刪除</button></div>` : ''}</td></tr>`;
   }).join('');
   const tabButtons = isAdmin()
-    ? (partsTab === 'brands'
-        ? '<button class="btn secondary" onclick="openBrandForm()">新增廠牌</button>'
-        : partsTab === 'filter'
-          ? `<button class="btn secondary" onclick="openCategoryForm()">新增分類</button>
-             <button class="btn" onclick="openPartForm()">新增零件</button>`
-          : '')
+    ? (partsTab === 'categories'
+        ? '<button class="btn secondary" onclick="openCategoryForm()">新增分類</button>'
+        : partsTab === 'brands'
+          ? '<button class="btn secondary" onclick="openBrandForm()">新增廠牌</button>'
+          : partsTab === 'filter'
+            ? '<button class="btn" onclick="openPartForm()">新增零件</button>'
+            : '')
     : '<span class="badge">只能查看</span>';
   return `<div class="toolbar"><h2>零件庫存</h2>
       ${partsTab === 'filter' ? `<input type="search" placeholder="搜尋…" value="${esc(searchText)}"
         oninput="searchText=this.value;renderTab(true)">` : ''}
       ${tabButtons}</div>
     <div class="segmented parts-tabs" role="group" aria-label="零件庫存分頁">
+      <button class="${partsTab === 'categories' ? 'active' : ''}" aria-pressed="${partsTab === 'categories'}"
+        onclick="changePartsTab('categories')">分類管理</button>
       <button class="${partsTab === 'brands' ? 'active' : ''}" aria-pressed="${partsTab === 'brands'}"
         onclick="changePartsTab('brands')">廠牌管理</button>
       <button class="${partsTab === 'filter' ? 'active' : ''}" aria-pressed="${partsTab === 'filter'}"
         onclick="changePartsTab('filter')">零件分類篩選</button>
       <button class="${partsTab === 'movements' ? 'active' : ''}" aria-pressed="${partsTab === 'movements'}"
         onclick="changePartsTab('movements')">庫存異動紀錄</button>
+    </div>
+    <div id="parts-categories-panel" ${partsTab === 'categories' ? '' : 'hidden'}>
+      <div class="section">
+        <h3>分類管理</h3>
+        ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類ID</th><th>分類名稱</th>
+          <th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>`
+          : '<div class="empty">尚無分類，請按「新增分類」建立</div>'}
+      </div>
     </div>
     <div id="parts-brands-panel" ${partsTab === 'brands' ? '' : 'hidden'}>
       <div class="section">
@@ -1442,13 +1453,7 @@ function viewParts() {
           : '<div class="empty">尚無廠牌，請按「新增廠牌」建立</div>'}
       </div>
     </div>
-    <div id="parts-filter-panel" ${partsTab === 'filter' ? '' : 'hidden'}>
-      <div class="section">
-        <h3>分類管理</h3>
-        ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類ID</th><th>分類名稱</th>
-          <th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>`
-          : '<div class="empty">尚無分類，請按「新增分類」建立</div>'}
-      </div>` +
+    <div id="parts-filter-panel" ${partsTab === 'filter' ? '' : 'hidden'}>` +
     `<div class="toolbar" style="margin-top:16px">
       <label style="margin:0">零件分類篩選</label>
       <select style="max-width:280px" onchange="partCategoryFilter=this.value;renderTab()">
