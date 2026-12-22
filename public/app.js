@@ -8,6 +8,7 @@ let S = null;          // server state payload
 let currentTab = 'dashboard';
 let searchText = '';
 let partCategoryFilter = '';
+let partSupplierFilter = '';
 
 const $ = sel => document.querySelector(sel);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g,
@@ -267,7 +268,7 @@ function renderApp() {
     <main id="main"></main>`;
   renderTab();
 }
-function goTab(t) { currentTab = t; searchText = ''; partCategoryFilter = ''; renderApp(); }
+function goTab(t) { currentTab = t; searchText = ''; partCategoryFilter = ''; partSupplierFilter = ''; renderApp(); }
 function toolbar(title, addButtons) {
   return `<div class="toolbar"><h2>${title}</h2>
     <input type="search" placeholder="搜尋…" value="${esc(searchText)}"
@@ -760,6 +761,7 @@ async function deleteDoc(seg, id, confirmMsg) {
   if (!confirm(confirmMsg)) return;
   try {
     applyState(await api(`/api/${seg}/${id}`, 'DELETE'));
+    if (seg === 'suppliers' && partSupplierFilter === id) partSupplierFilter = '';
     renderApp(); toast('已刪除');
   } catch (e) { toast(e.message); }
 }
@@ -873,6 +875,7 @@ function partCategoryInfo(part) {
 function viewParts() {
   const categories = data('categories');
   const brands = data('brands');
+  const suppliers = data('suppliers');
   const allParts = data('parts');
   const list = allParts.filter(part => {
     const cat = partCategoryInfo(part);
@@ -881,6 +884,9 @@ function viewParts() {
     if (partCategoryFilter === '__none__' && cat) return false;
     if (partCategoryFilter && partCategoryFilter !== '__none__' &&
         (!cat || cat.id !== partCategoryFilter)) return false;
+    if (partSupplierFilter === '__none__' && supplier) return false;
+    if (partSupplierFilter && partSupplierFilter !== '__none__' &&
+        (!supplier || supplier.id !== partSupplierFilter)) return false;
     return matchSearch({
       ...part,
       partCode: part.partId ?? '',
@@ -924,11 +930,17 @@ function viewParts() {
         : '<div class="empty">尚無廠牌，請按「新增廠牌」建立</div>'}
     </div>` +
     `<div class="toolbar" style="margin-top:16px">
-      <label style="margin:0">依分類篩選</label>
+      <label style="margin:0">零件分類篩選</label>
       <select style="max-width:280px" onchange="partCategoryFilter=this.value;renderTab()">
         <option value="" ${!partCategoryFilter ? 'selected' : ''}>全部分類</option>
-        ${categories.map(c => `<option value="${c.id}" ${partCategoryFilter === c.id ? 'selected' : ''}>${esc(c.categoryId)} - ${esc(c.name)}</option>`).join('')}
+        ${categories.map(c => `<option value="${c.id}" ${partCategoryFilter === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
         <option value="__none__" ${partCategoryFilter === '__none__' ? 'selected' : ''}>未分類</option>
+      </select>
+      <label style="margin:0">供應商分類篩選</label>
+      <select style="max-width:280px" onchange="partSupplierFilter=this.value;renderTab()">
+        <option value="" ${!partSupplierFilter ? 'selected' : ''}>全部供應商</option>
+        ${suppliers.map(s => `<option value="${s.id}" ${partSupplierFilter === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('')}
+        <option value="__none__" ${partSupplierFilter === '__none__' ? 'selected' : ''}>未指定供應商</option>
       </select>
     </div>` +
     (list.length ? `<table><thead><tr><th>圖片</th><th>零件ID</th><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
