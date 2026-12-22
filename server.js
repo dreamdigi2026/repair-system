@@ -581,7 +581,7 @@ function statePayload(user) {
   }
   // 權限 1 不回傳任何客戶清單（新增維修直接帶入下方本人 profile）
   if (user.permission === 1) {
-    delete data.parts; delete data.stockMovements; delete data.customers; delete data.categories; delete data.brands;
+    delete data.parts; delete data.stockMovements; delete data.customers; delete data.categories; delete data.brands; delete data.suppliers;
   }
   if (tabs.includes('users')) {
     data.users = state.users.map(publicUser);
@@ -1083,6 +1083,17 @@ async function handleApi(req, res, url) {
       }
       return o;
     };
+    /* 零件供應商串接：下拉選擇的 supplierId 為供應商內部 id，
+     * 顯示的供應商ID 即該供應商目前的公司ID，刪除重排後自動同步；
+     * 未選供應商可空白，選了不存在的供應商則擋下。 */
+    const resolvePartSupplier = o => {
+      if (seg !== 'parts') return o;
+      if (!o.supplierId) { o.supplierId = ''; return o; }
+      const supplier = state.suppliers.find(x => x.id === o.supplierId);
+      if (!supplier) bad('找不到所選供應商，請重新選擇');
+      o.supplierId = supplier.id;
+      return o;
+    };
     if (method === 'POST' && !id) {
       // 供應商公司ID／零件ID 系統自動產生（純數字從 0 開始）；
       // pick 不含 companyId／partId，請求夾帶會被忽略
@@ -1091,6 +1102,7 @@ async function handleApi(req, res, url) {
       validate(o);
       resolvePartCategory(o);
       resolvePartBrand(o);
+      resolvePartSupplier(o);
       list.push(o);
       if (seg === 'parts') { moveStock(o, 0, '新增零件', ''); }
       await save();
@@ -1104,6 +1116,7 @@ async function handleApi(req, res, url) {
       validate(updated);
       resolvePartCategory(updated);
       resolvePartBrand(updated);
+      resolvePartSupplier(updated);
       Object.assign(item, updated);
       // 公司ID 唯讀：pick 不含 companyId，編輯保留原編號；舊資料缺編號時補下一個號碼
       if (seg === 'suppliers' && !(Number.isInteger(item.companyId) && item.companyId >= 0)) {

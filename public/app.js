@@ -837,6 +837,14 @@ function categoryById(id) {
 function brandById(id) {
   return data('brands').find(b => b.id === id) || null;
 }
+function supplierById(id) {
+  return data('suppliers').find(x => x.id === id) || null;
+}
+function partSupplierInfo(part) {
+  // 以內部 id 連結供應商，公司ID（供應商ID）即時取目前編號，
+  // 供應商刪除重排後顯示自動同步更新
+  return supplierById(part.supplierId);
+}
 function partBrandInfo(part) {
   const brand = brandById(part.brandId) ||
     data('brands').find(b => b.name === part.brand) || null;
@@ -858,6 +866,7 @@ function viewParts() {
   const list = allParts.filter(part => {
     const cat = partCategoryInfo(part);
     const brand = partBrandInfo(part);
+    const supplier = partSupplierInfo(part);
     if (partCategoryFilter === '__none__' && cat) return false;
     if (partCategoryFilter && partCategoryFilter !== '__none__' &&
         (!cat || cat.id !== partCategoryFilter)) return false;
@@ -867,7 +876,9 @@ function viewParts() {
       categoryName: cat ? cat.name : '',
       categoryCode: cat ? cat.categoryId : '',
       brandName: brand ? brand.name : '',
-      brandCode: brand ? brand.brandId : ''
+      brandCode: brand ? brand.brandId : '',
+      supplierName: supplier ? supplier.company : '',
+      supplierCode: supplier ? supplier.companyId : ''
     });
   });
   const moves = (S.data.stockMovements || []).slice(-20).reverse();
@@ -910,13 +921,16 @@ function viewParts() {
       </select>
     </div>` +
     (list.length ? `<table><thead><tr><th>圖片</th><th>零件ID</th><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
-      <th>零件單價</th><th>操作</th></tr></thead>
+      <th>供應商ID</th><th>供應商名稱</th><th>零件單價</th><th>操作</th></tr></thead>
       <tbody>${list.map(part => {
         const cat = partCategoryInfo(part);
         const brand = partBrandInfo(part);
+        const supplier = partSupplierInfo(part);
         return `<tr><td>${thumb(part.image)}</td><td>${esc(part.partId ?? '')}</td>
       <td>${cat ? thumb(cat.image, 'sm') + (cat.categoryId === '' || cat.categoryId == null ? '' : esc(cat.categoryId) + ' - ') + esc(cat.name) : ''}</td>
       <td>${brand ? thumb(brand.image, 'sm') + (brand.brandId === '' || brand.brandId == null ? '' : esc(brand.brandId) + ' - ') + esc(brand.name) : ''}</td><td><b>${esc(part.name)}</b></td>
+      <td>${supplier ? esc(supplier.companyId ?? '') : ''}</td>
+      <td>${supplier ? esc(supplier.company) : ''}</td>
       <td>${money(part.price)}</td>
       <td>${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openPartForm('${part.id}')">編輯</button>
@@ -1007,10 +1021,18 @@ function updatePartCategoryPreview() {
   if (cat && cat.image) { img.src = cat.image; img.style.display = 'block'; }
   else { img.src = ''; img.style.display = 'none'; }
 }
+function updatePartSupplierId() {
+  const sel = document.getElementById('pt-supplierId');
+  const input = document.getElementById('pt-supplierCode');
+  if (!sel || !input) return;
+  const supplier = supplierById(sel.value);
+  input.value = supplier ? (supplier.companyId ?? '') : '';
+}
 function openPartForm(id) {
   const p = data('parts').find(x => x.id === id) || {};
+  const currentSupplier = partSupplierInfo(p);
   const suppliers = data('suppliers').map(s =>
-    `<option value="${s.id}" ${p.supplierId === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('');
+    `<option value="${s.id}" ${p.supplierId === s.id ? 'selected' : ''}>${esc(s.companyId ?? '')} - ${esc(s.company)}</option>`).join('');
   const currentCat = partCategoryInfo(p);
   const legacyCategory = p.category && (!currentCat || !currentCat.id) ? p.category : '';
   const categoryOptions = data('categories').map(c =>
@@ -1056,7 +1078,8 @@ function openPartForm(id) {
     <div class="grid2">
       <div><label>零件單價</label><input id="pt-price" type="number" min="0" value="${p.price ?? 0}"></div>
       <div><label>安全庫存</label><input id="pt-safetyStock" type="number" min="0" value="${p.safetyStock ?? 0}"></div>
-      <div><label>供應商</label><select id="pt-supplierId"><option value="">未指定</option>${suppliers}</select></div>
+      <div><label>供應商</label><select id="pt-supplierId" onchange="updatePartSupplierId()"><option value="" ${!currentSupplier ? 'selected' : ''}>未指定</option>${suppliers}</select></div>
+      <div><label>供應商ID</label><input id="pt-supplierCode" class="readonly" value="${esc(currentSupplier ? (currentSupplier.companyId ?? '') : '')}" placeholder="選擇供應商後顯示" readonly></div>
     </div>
     ${!data('suppliers').length ? '<small class="hint">尚無供應商，可先到「供應商」分頁新增。</small>' : ''}
     <label>備註</label><input id="pt-note" value="${esc(p.note)}">
