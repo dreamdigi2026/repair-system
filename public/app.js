@@ -1512,8 +1512,7 @@ function viewParts() {
     categoryPage * CATEGORY_PAGE_SIZE);
   const categoryPagination = categoryPaginationHtml(totalCategoryPages);
   const categoryRows = pagedCategories.map(({ cat: c, depth }) => {
-    return `<tr><td>${thumb(c.image)}</td><td>${depth ? '—' : esc(c.categoryId)}</td>
-      <td>${esc(c.subCategoryId ?? '—')}</td>
+    return `<tr><td>${thumb(c.image)}</td>
       <td style="padding-left:${12 + depth * 28}px">${depth ? '└ ' : ''}<b>${esc(c.name)}</b>
         <span class="badge">${depth ? '子分類' : '主分類'}</span></td>
       <td>${isAdmin() ? `<div class="actions">
@@ -1560,7 +1559,7 @@ function viewParts() {
     <div id="parts-categories-panel" ${partsTab === 'categories' ? '' : 'hidden'}>
       <div class="section">
         <h3>分類管理</h3>
-        ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類ID</th><th>子分類ID</th><th>分類名稱</th>
+        ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類名稱</th>
           <th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>${categoryPagination}`
           : '<div class="empty">尚無分類，請按「新增分類」建立</div>'}
       </div>
