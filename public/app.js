@@ -943,13 +943,13 @@ function viewParts() {
         <option value="__none__" ${partSupplierFilter === '__none__' ? 'selected' : ''}>未指定供應商</option>
       </select>
     </div>` +
-    (list.length ? `<table><thead><tr><th>圖片</th><th>零件ID</th><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
+    (list.length ? `<table><thead><tr><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
       <th>供應商ID</th><th>供應商名稱</th><th>零件單價</th><th>操作</th></tr></thead>
       <tbody>${list.map(part => {
         const cat = partCategoryInfo(part);
         const brand = partBrandInfo(part);
         const supplier = partSupplierInfo(part);
-        return `<tr><td>${thumb(part.image)}</td><td>${esc(part.partId ?? '')}</td>
+        return `<tr>
       <td>${cat ? thumb(cat.image, 'sm') + (cat.categoryId === '' || cat.categoryId == null ? '' : esc(cat.categoryId) + ' - ') + esc(cat.name) : ''}</td>
       <td>${brand ? thumb(brand.image, 'sm') + (brand.brandId === '' || brand.brandId == null ? '' : esc(brand.brandId) + ' - ') + esc(brand.name) : ''}</td><td><b>${esc(part.name)}</b></td>
       <td>${supplier ? esc(supplier.companyId ?? '') : ''}</td>
