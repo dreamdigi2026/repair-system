@@ -20,7 +20,7 @@ const DEFAULT_TABS_9 = TABS.slice();
 
 function emptyState() {
   return {
-    users: [], sessions: [], customers: [], suppliers: [], parts: [],
+    users: [], sessions: [], customers: [], suppliers: [], categories: [], parts: [],
     purchases: [], sales: [], repairs: [], repairSheets: [], stockMovements: [], resetRequests: []
   };
 }
@@ -66,6 +66,61 @@ function migrateRepairSheets() {
   return changed;
 }
 
+/* 零件分類：分類ID 由系統自動產生（cat＋8 位數字）、唯讀且唯一；
+ * 分類名稱不可重複。舊零件只有分類文字時，啟動時自動建立對應分類
+ * 並以 categoryId 連結，舊分類文字同步保留在 part.category，不遺失。 */
+function makeCategoryId() {
+  let code;
+  do { code = 'cat' + String(crypto.randomInt(0, 100000000)).padStart(8, '0'); }
+  while ((state.categories || []).some(c => c.categoryId === code));
+  return code;
+}
+function normalizeCategory(c) {
+  return {
+    id: c.id || uid(),
+    categoryId: c.categoryId || makeCategoryId(),
+    name: str(c.name),
+    image: str(c.image),
+    createdAt: c.createdAt || now(),
+    updatedAt: c.updatedAt || c.createdAt || now()
+  };
+}
+function migrateCategories() {
+  let changed = false;
+  if (!Array.isArray(state.categories)) { state.categories = []; changed = true; }
+  if (!Array.isArray(state.parts)) { state.parts = []; changed = true; }
+  const before = JSON.stringify(state.categories);
+  state.categories = state.categories.map(normalizeCategory).filter(c => c.name);
+  // 分類ID 若重複（舊資料異常）重新產生，確保唯一
+  const seenCodes = new Set();
+  state.categories.forEach(c => {
+    if (seenCodes.has(c.categoryId)) { c.categoryId = makeCategoryId(); changed = true; }
+    seenCodes.add(c.categoryId);
+  });
+  if (JSON.stringify(state.categories) !== before) changed = true;
+  state.parts.forEach(part => {
+    let cat = part.categoryId
+      ? state.categories.find(c => c.id === part.categoryId)
+      : null;
+    if (!cat && str(part.category)) {
+      cat = state.categories.find(c => c.name === str(part.category));
+      if (!cat) {
+        cat = normalizeCategory({ name: str(part.category), image: '' });
+        state.categories.push(cat);
+        changed = true;
+      }
+    }
+    const nextId = cat ? cat.id : '';
+    const nextName = cat ? cat.name : str(part.category);
+    if (part.categoryId !== nextId || part.category !== nextName) {
+      part.categoryId = nextId;
+      part.category = nextName;
+      changed = true;
+    }
+  });
+  return changed;
+}
+
 /* ---------- 儲存層 ---------- */
 let state = emptyState();
 let pgPool = null;
@@ -83,13 +138,17 @@ async function initStorage() {
     const r = await pgPool.query('SELECT data FROM app_state WHERE id = 1');
     if (r.rows.length) state = Object.assign(emptyState(), r.rows[0].data);
     else await pgPool.query('INSERT INTO app_state (id, data) VALUES (1, $1)', [JSON.stringify(state)]);
-    if (migrateRepairSheets()) await save();
+    const migrated = migrateRepairSheets();
+    const migratedCats = migrateCategories();
+    if (migrated || migratedCats) await save();
     console.log('資料儲存：Neon Postgres');
   } else {
     try {
       state = Object.assign(emptyState(), JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')));
     } catch (e) { /* 首次啟動尚無檔案 */ }
-    if (migrateRepairSheets()) save();
+    const migrated = migrateRepairSheets();
+    const migratedCats = migrateCategories();
+    if (migrated || migratedCats) save();
     console.log('資料儲存：本機 JSON 檔 ' + DATA_FILE);
   }
 }
@@ -241,6 +300,7 @@ function stats() {
     customerCount: state.customers.length,
     supplierCount: state.suppliers.length,
     partCount: state.parts.length,
+    categoryCount: (state.categories || []).length,
     lowStock: state.parts.filter(p => num(p.quantity) <= num(p.safetyStock)).length,
     monthSales: state.sales.filter(s => (s.date || '').startsWith(month))
       .reduce((a, s) => a + num(s.total), 0),
@@ -340,7 +400,9 @@ function statePayload(user) {
     }
   }
   // 權限 1 不回傳任何客戶清單（新增維修直接帶入下方本人 profile）
-  if (user.permission === 1) { delete data.parts; delete data.stockMovements; delete data.customers; }
+  if (user.permission === 1) {
+    delete data.parts; delete data.stockMovements; delete data.customers; delete data.categories;
+  }
   if (tabs.includes('users')) {
     data.users = state.users.map(publicUser);
     if (user.permission === 9) data.resetRequests = state.resetRequests;
@@ -351,6 +413,7 @@ function statePayload(user) {
     data.parts = data.parts || state.parts;
     data.customers = data.customers || state.customers;
     data.suppliers = data.suppliers || state.suppliers;
+    data.categories = state.categories || [];
   }
   return {
     user: publicUser(user), tabs, data,
@@ -415,6 +478,8 @@ function normalizeItems(items, priceField) {
 function snapshotItems(norm) {
   return norm.map(n => ({
     partId: n.part.id, name: n.part.name, category: n.part.category || '',
+    categoryId: n.part.categoryId || '',
+    categoryImage: ((state.categories || []).find(c => c.id === n.part.categoryId) || {}).image || '',
     brand: n.part.brand || '', quantity: n.quantity, price: n.price,
     image: n.image || n.part.image || ''
   }));
@@ -628,11 +693,70 @@ async function handleApi(req, res, url) {
     throw new HttpError(404, '找不到操作');
   }
 
+  /* 零件分類 CRUD（權限 9；權限 1 不回傳分類、也不能新增/編輯/刪除） */
+  if (seg === 'categories') {
+    const me = requireAdmin(req);
+    if (!Array.isArray(state.categories)) state.categories = [];
+    const validateCategoryImage = image => {
+      if (!image) return '';
+      if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(image)) {
+        bad('分類圖片格式不正確，請重新上傳圖片');
+      }
+      if (image.length > 2 * 1024 * 1024) bad('分類圖片檔案太大，請縮小後再上傳');
+      return image;
+    };
+    const validateCategoryName = (name, excludeId) => {
+      if (!name) bad('請輸入分類名稱');
+      if (state.categories.some(c => c.id !== excludeId &&
+          c.name.trim().toLowerCase() === name.toLowerCase())) {
+        bad('分類名稱已存在，請換一個分類名稱');
+      }
+    };
+    if (method === 'POST' && !id) {
+      const name = str(body.name);
+      validateCategoryName(name, '');
+      const cat = normalizeCategory({
+        name,
+        image: validateCategoryImage(str(body.image))
+      });
+      state.categories.push(cat);
+      await save();
+      return sendJson(res, 200, { ok: true, item: cat, ...statePayload(me) });
+    }
+    const cat = state.categories.find(x => x.id === id);
+    if (!cat) throw new HttpError(404, '找不到分類');
+    if (method === 'PUT') {
+      const name = str(body.name);
+      validateCategoryName(name, cat.id);
+      // 分類ID（id 與 categoryId）唯讀：忽略請求夾帶的變更
+      cat.name = name;
+      cat.image = validateCategoryImage(str(body.image));
+      cat.updatedAt = now();
+      // 分類改名時同步零件上的分類名稱快照
+      state.parts.forEach(part => {
+        if (part.categoryId === cat.id) part.category = cat.name;
+      });
+      await save();
+      return sendJson(res, 200, { ok: true, item: cat, ...statePayload(me) });
+    }
+    if (method === 'DELETE') {
+      const used = state.parts.filter(part =>
+        part.categoryId === cat.id || (!part.categoryId && str(part.category) === cat.name));
+      if (used.length) {
+        bad(`此分類尚有 ${used.length} 個零件使用中，請先把零件改到其他分類後再刪除`);
+      }
+      state.categories = state.categories.filter(x => x.id !== id);
+      await save();
+      return sendJson(res, 200, { ok: true, ...statePayload(me) });
+    }
+    throw new HttpError(404, '找不到操作');
+  }
+
   /* 客戶 / 供應商 / 零件 CRUD（權限 9） */
   const collections = {
     customers: ['name', 'phone', 'email', 'address', 'lineId', 'username', 'company', 'companyPhone', 'note'],
     suppliers: ['company', 'companyPhone', 'mobile', 'lineId', 'address', 'contact', 'note'],
-    parts: ['category', 'brand', 'name', 'image', 'brandImage', 'supplierId', 'note']
+    parts: ['category', 'categoryId', 'brand', 'name', 'image', 'brandImage', 'supplierId', 'note']
   };
   if (collections[seg]) {
     const me = requireAdmin(req);
@@ -653,6 +777,31 @@ async function handleApi(req, res, url) {
       if (seg === 'suppliers' && !o.company) bad('請輸入公司名稱');
       if (seg === 'parts' && !o.name) bad('請輸入零件名稱');
     };
+    /* 零件分類：優先用下拉選擇的 categoryId；舊版只送分類文字時，
+     * 找同名分類、沒有就自動建立並連結，舊分類文字不遺失。 */
+    const resolvePartCategory = o => {
+      if (seg !== 'parts') return o;
+      if (!Array.isArray(state.categories)) state.categories = [];
+      if (o.categoryId) {
+        const cat = state.categories.find(c => c.id === o.categoryId);
+        if (!cat) bad('找不到所選零件分類，請重新選擇');
+        o.category = cat.name;
+        return o;
+      }
+      if (o.category) {
+        let cat = state.categories.find(c => c.name === o.category);
+        if (!cat) {
+          cat = normalizeCategory({ name: o.category, image: '' });
+          state.categories.push(cat);
+        }
+        o.categoryId = cat.id;
+        o.category = cat.name;
+      } else {
+        o.categoryId = '';
+        o.category = '';
+      }
+      return o;
+    };
     const syncBrandImage = part => {
       if (!part.brand) return;
       state.parts.forEach(p => { if (p.brand === part.brand) p.brandImage = part.brandImage; });
@@ -660,6 +809,7 @@ async function handleApi(req, res, url) {
     if (method === 'POST' && !id) {
       const o = { id: uid(), ...pick(body), createdAt: now() };
       validate(o);
+      resolvePartCategory(o);
       if (seg === 'parts' && o.brand && !o.brandImage) {
         const same = state.parts.find(p => p.brand === o.brand && p.brandImage);
         if (same) o.brandImage = same.brandImage;
@@ -675,6 +825,7 @@ async function handleApi(req, res, url) {
       const beforeQty = seg === 'parts' ? num(item.quantity) : 0;
       const updated = { ...item, ...pick(body) };
       validate(updated);
+      resolvePartCategory(updated);
       Object.assign(item, updated);
       if (seg === 'parts') {
         syncBrandImage(item);

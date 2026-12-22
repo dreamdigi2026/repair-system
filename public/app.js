@@ -7,6 +7,7 @@ const ALL_TABS = Object.keys(TAB_LABELS);
 let S = null;          // server state payload
 let currentTab = 'dashboard';
 let searchText = '';
+let partCategoryFilter = '';
 
 const $ = sel => document.querySelector(sel);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g,
@@ -59,7 +60,7 @@ function imageField(id, label, current) {
     <input type="hidden" id="${id}" value="${esc(current || '')}">
     <img id="${id}-preview" class="img-preview" src="${esc(current || '')}"
       style="display:${current ? 'block' : 'none'}" onclick="lightbox(this.src)" alt="">
-    ${current ? `<button type="button" class="btn secondary small" onclick="clearImage('${id}')">移除圖片</button>` : ''}`;
+    <button type="button" class="btn secondary small" onclick="clearImage('${id}')">移除圖片</button>`;
 }
 function clearImage(id) {
   document.getElementById(id).value = '';
@@ -266,7 +267,7 @@ function renderApp() {
     <main id="main"></main>`;
   renderTab();
 }
-function goTab(t) { currentTab = t; searchText = ''; renderApp(); }
+function goTab(t) { currentTab = t; searchText = ''; partCategoryFilter = ''; renderApp(); }
 function toolbar(title, addButtons) {
   return `<div class="toolbar"><h2>${title}</h2>
     <input type="search" placeholder="搜尋…" value="${esc(searchText)}"
@@ -828,19 +829,72 @@ async function saveSupplier(id) {
 }
 
 /* ---------- 零件庫存 ---------- */
+function categoryById(id) {
+  return data('categories').find(c => c.id === id) || null;
+}
+function partCategoryInfo(part) {
+  const cat = categoryById(part.categoryId) ||
+    data('categories').find(c => c.name === part.category) || null;
+  if (cat) return cat;
+  // 舊零件只有分類文字、尚無對應分類時，仍顯示原分類文字不遺失
+  return part.category ? { id: '', categoryId: '', name: part.category, image: '' } : null;
+}
 function viewParts() {
-  const list = data('parts').filter(matchSearch);
+  const categories = data('categories');
+  const allParts = data('parts');
+  const list = allParts.filter(part => {
+    const cat = partCategoryInfo(part);
+    if (partCategoryFilter === '__none__' && cat) return false;
+    if (partCategoryFilter && partCategoryFilter !== '__none__' &&
+        (!cat || cat.id !== partCategoryFilter)) return false;
+    return matchSearch({
+      ...part,
+      categoryName: cat ? cat.name : '',
+      categoryCode: cat ? cat.categoryId : ''
+    });
+  });
   const moves = (S.data.stockMovements || []).slice(-20).reverse();
-  return toolbar('零件庫存', `<button class="btn" onclick="openPartForm()">新增零件</button>`) +
+  const categoryRows = categories.map(c => {
+    const count = allParts.filter(part => {
+      const info = partCategoryInfo(part);
+      return info && info.id === c.id;
+    }).length;
+    return `<tr><td>${thumb(c.image)}</td><td>${esc(c.categoryId)}</td>
+      <td><b>${esc(c.name)}</b></td><td>${count}</td>
+      <td>${isAdmin() ? `<div class="actions">
+        <button class="btn secondary small" onclick="openCategoryForm('${c.id}')">編輯</button>
+        <button class="btn danger small" onclick="deleteCategory('${c.id}','${esc(c.name)}')">刪除</button></div>` : ''}</td></tr>`;
+  }).join('');
+  return toolbar('零件庫存',
+      `<button class="btn secondary" onclick="openCategoryForm()">新增分類</button>
+       <button class="btn" onclick="openPartForm()">新增零件</button>`) +
+    `<div class="section">
+      <h3>分類管理</h3>
+      ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類ID</th><th>分類名稱</th>
+        <th>零件數量</th><th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>`
+        : '<div class="empty">尚無分類，請按「新增分類」建立</div>'}
+    </div>` +
+    `<div class="toolbar" style="margin-top:16px">
+      <label style="margin:0">依分類篩選</label>
+      <select style="max-width:280px" onchange="partCategoryFilter=this.value;renderTab()">
+        <option value="" ${!partCategoryFilter ? 'selected' : ''}>全部分類</option>
+        ${categories.map(c => `<option value="${c.id}" ${partCategoryFilter === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+        <option value="__none__" ${partCategoryFilter === '__none__' ? 'selected' : ''}>未分類</option>
+      </select>
+    </div>` +
     (list.length ? `<table><thead><tr><th>圖片</th><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
       <th>零件數量</th><th>零件單價</th><th>操作</th></tr></thead>
-      <tbody>${list.map(p => `<tr><td>${thumb(p.image)}</td><td>${esc(p.category)}</td>
-      <td>${thumb(p.brandImage, 'sm')}${esc(p.brand)}</td><td><b>${esc(p.name)}</b></td>
-      <td>${p.quantity} ${Number(p.quantity) <= Number(p.safetyStock) ? '<span class="badge warn">低庫存</span>' : ''}</td>
-      <td>${money(p.price)}</td>
+      <tbody>${list.map(part => {
+        const cat = partCategoryInfo(part);
+        return `<tr><td>${thumb(part.image)}</td>
+      <td>${cat ? thumb(cat.image, 'sm') + esc(cat.name) : ''}</td>
+      <td>${thumb(part.brandImage, 'sm')}${esc(part.brand)}</td><td><b>${esc(part.name)}</b></td>
+      <td>${part.quantity} ${Number(part.quantity) <= Number(part.safetyStock) ? '<span class="badge warn">低庫存</span>' : ''}</td>
+      <td>${money(part.price)}</td>
       <td>${isAdmin() ? `<div class="actions">
-        <button class="btn secondary small" onclick="openPartForm('${p.id}')">編輯</button>
-        <button class="btn danger small" onclick="deleteDoc('parts','${p.id}','確定刪除此零件？')">刪除</button></div>` : ''}</td></tr>`).join('')}
+        <button class="btn secondary small" onclick="openPartForm('${part.id}')">編輯</button>
+        <button class="btn danger small" onclick="deleteDoc('parts','${part.id}','確定刪除此零件？')">刪除</button></div>` : ''}</td></tr>`;
+      }).join('')}
       </tbody></table>` : '<div class="empty">尚無零件</div>') +
     `<div class="section" style="margin-top:16px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
@@ -861,15 +915,63 @@ async function clearStockMovements() {
     renderApp(); toast('庫存異動紀錄已清除');
   } catch (e) { toast(e.message); }
 }
+function openCategoryForm(id) {
+  const c = data('categories').find(x => x.id === id) || {};
+  openModal(`<h3>${id ? '編輯' : '新增'}分類</h3>
+    <label>分類ID</label>
+    <input class="readonly" value="${esc(c.categoryId || '系統自動產生')}" readonly>
+    <label>分類名稱（必填，不可重複）</label>
+    <input id="cat-name" value="${esc(c.name)}" placeholder="例如：SSD、記憶體">
+    ${imageField('cat-image', '分類圖片上傳與預覽', c.image)}
+    ${modalFoot('儲存', `saveCategory('${id || ''}')`)}`);
+}
+async function saveCategory(id) {
+  const body = { name: val('cat-name'), image: val('cat-image') };
+  if (!body.name) return modalError(new Error('請輸入分類名稱'));
+  await submitModal(
+    () => api('/api/categories' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body),
+    '分類已儲存');
+}
+async function deleteCategory(id, name) {
+  if (!confirm(`確定刪除分類「${name}」？\n若有零件使用此分類，系統會阻止刪除。`)) return;
+  try {
+    applyState(await api('/api/categories/' + id, 'DELETE'));
+    if (partCategoryFilter === id) partCategoryFilter = '';
+    renderApp(); toast('分類已刪除');
+  } catch (e) { toast(e.message); }
+}
+function updatePartCategoryPreview() {
+  const sel = document.getElementById('pt-categoryId');
+  const img = document.getElementById('pt-category-preview');
+  if (!sel || !img) return;
+  const cat = categoryById(sel.value);
+  if (cat && cat.image) { img.src = cat.image; img.style.display = 'block'; }
+  else { img.src = ''; img.style.display = 'none'; }
+}
 function openPartForm(id) {
   const p = data('parts').find(x => x.id === id) || {};
   const brands = [...new Set(data('parts').map(x => x.brand).filter(Boolean))];
   const suppliers = data('suppliers').map(s =>
     `<option value="${s.id}" ${p.supplierId === s.id ? 'selected' : ''}>${esc(s.company)}</option>`).join('');
+  const currentCat = partCategoryInfo(p);
+  const legacyCategory = p.category && (!currentCat || !currentCat.id) ? p.category : '';
+  const categoryOptions = data('categories').map(c =>
+    `<option value="${c.id}" ${currentCat && currentCat.id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   openModal(`<h3>${id ? '編輯' : '新增'}零件</h3>
     ${imageField('pt-image', '零件圖片上傳與預覽', p.image)}
     <div class="grid2">
-      <div><label>零件分類</label><input id="pt-category" value="${esc(p.category)}" placeholder="例如：SSD、記憶體"></div>
+      <div><label>零件分類</label>
+        <select id="pt-categoryId" onchange="updatePartCategoryPreview()">
+          <option value="" ${!currentCat && !legacyCategory ? 'selected' : ''}>未分類</option>
+          ${legacyCategory ? `<option value="legacy:${esc(legacyCategory)}" selected>${esc(legacyCategory)}（舊分類）</option>` : ''}
+          ${categoryOptions}
+        </select>
+        <img id="pt-category-preview" class="img-preview"
+          src="${esc(currentCat && currentCat.image ? currentCat.image : '')}"
+          style="display:${currentCat && currentCat.image ? 'block' : 'none'}"
+          onclick="lightbox(this.src)" alt="">
+        ${!data('categories').length ? '<small class="hint">尚無分類，可先按「新增分類」建立。</small>' : ''}
+      </div>
       <div><label>廠牌</label><input id="pt-brand" list="brand-list" value="${esc(p.brand)}">
         <datalist id="brand-list">${brands.map(b => `<option value="${esc(b)}">`).join('')}</datalist></div>
     </div>
@@ -886,7 +988,13 @@ function openPartForm(id) {
     ${modalFoot('儲存', `savePart('${id || ''}')`)}`);
 }
 async function savePart(id) {
-  const body = { image: val('pt-image'), category: val('pt-category'), brand: val('pt-brand'),
+  const selected = val('pt-categoryId');
+  const isLegacy = selected.startsWith('legacy:');
+  const cat = isLegacy ? null : categoryById(selected);
+  const body = { image: val('pt-image'),
+    categoryId: isLegacy ? '' : selected,
+    category: isLegacy ? selected.slice('legacy:'.length) : (cat ? cat.name : ''),
+    brand: val('pt-brand'),
     brandImage: val('pt-brandImage'), name: val('pt-name'), quantity: numVal('pt-quantity'),
     price: numVal('pt-price'), safetyStock: numVal('pt-safetyStock'),
     supplierId: val('pt-supplierId'), note: val('pt-note') };
