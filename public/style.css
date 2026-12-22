@@ -89,25 +89,6 @@ nav button.active{background:#1668c4;color:#fff}
 .nav-dropdown-menu button:hover{background:#eef2f6}
 .nav-dropdown-menu button.active{background:#1668c4;color:#fff}
 main{padding:18px;max-width:1180px;margin:0 auto;width:100%}
-/* 零件分類篩選頁整體架構平均加寬：主內容區放寬，標題／搜尋／按鈕、分頁、篩選區平均分布 */
-main.parts-filter-page{max-width:1920px;padding:20px 24px}
-.parts-filter-page .parts-toolbar{gap:14px}
-.parts-filter-page .parts-toolbar h2{flex:1 1 180px}
-.parts-filter-page .parts-toolbar input[type=search]{flex:2 1 360px;max-width:none;min-width:0;padding:11px 14px}
-.parts-filter-page .parts-toolbar .btn{flex:1 1 160px;max-width:280px;padding:11px 20px}
-.parts-filter-page .parts-tabs{gap:10px}
-.parts-filter-page .parts-tabs button{flex:1 1 0;min-width:0;padding:11px 16px}
-.parts-filter-page .parts-filter-bar{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:12px 14px;align-items:center;margin-top:16px}
-.parts-filter-page .parts-filter-bar label{margin:0;white-space:nowrap;font-size:14px}
-.parts-filter-page .parts-filter-bar select{width:100%;min-width:0;padding:11px 12px}
-@media(max-width:760px){
-  main.parts-filter-page{max-width:100%;padding:14px 12px}
-  .parts-filter-page .parts-toolbar h2{flex:1 1 100%}
-  .parts-filter-page .parts-toolbar input[type=search]{flex:2 1 180px}
-  .parts-filter-page .parts-toolbar .btn{flex:1 1 120px;max-width:none}
-  .parts-filter-page .parts-tabs{display:grid;grid-template-columns:1fr 1fr}
-  .parts-filter-page .parts-filter-bar{grid-template-columns:auto minmax(0,1fr)}
-}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
 .toolbar h2{margin:0;font-size:20px;flex:1}
 .toolbar input[type=search]{max-width:280px}
@@ -120,20 +101,6 @@ th,td{padding:10px 12px;text-align:left;font-size:14px;border-bottom:1px solid #
 th{background:#f0f4f8;color:#40536a}
 .thumb{width:44px;height:44px;object-fit:cover;border-radius:8px;cursor:zoom-in;background:#eef2f6}
 .thumb.sm{width:26px;height:26px;border-radius:6px;vertical-align:middle;margin-right:5px}
-/* 零件清單整個欄位平均加寬：圖示欄適中、文字欄平均分配，表格整體加寬橫向捲動不擠壓，手機可左右滑動 */
-.table-wrap table.parts-table{min-width:1840px}
-.parts-filter-page .table-wrap{width:100%;max-width:100%}
-.parts-table .col-part-icon{width:140px;min-width:140px}
-.parts-table .col-part-category{width:200px;min-width:200px}
-.parts-table .col-part-subcategory{width:200px;min-width:200px}
-.parts-table .col-brand-icon{width:140px;min-width:140px}
-.parts-table .col-brand-name{width:200px;min-width:200px}
-.parts-table .col-part-name{width:200px;min-width:200px}
-.parts-table .col-supplier-name{width:200px;min-width:200px}
-.parts-table .col-part-price{width:200px;min-width:200px}
-.parts-table .col-stock-warning{width:180px;min-width:180px}
-.parts-table .col-part-actions{width:180px;min-width:180px}
-.thumb.part-icon{width:64px;height:64px;border-radius:10px;vertical-align:middle}
 .badge{display:inline-block;background:#eef5fd;color:#1668c4;border-radius:999px;padding:2px 10px;font-size:12px}
 .badge.warn{background:#fdecea;color:#a93226}
 .empty{background:#fff;border-radius:12px;padding:36px;text-align:center;color:#7a8a99}
