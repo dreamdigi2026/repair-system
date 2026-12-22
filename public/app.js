@@ -958,7 +958,6 @@ function openPartForm(id) {
   const categoryOptions = data('categories').map(c =>
     `<option value="${c.id}" ${currentCat && currentCat.id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   openModal(`<h3>${id ? '編輯' : '新增'}零件</h3>
-    ${imageField('pt-image', '零件圖片上傳與預覽', p.image)}
     <div class="grid2">
       <div><label>零件分類</label>
         <select id="pt-categoryId" onchange="updatePartCategoryPreview()">
@@ -976,7 +975,10 @@ function openPartForm(id) {
         <datalist id="brand-list">${brands.map(b => `<option value="${esc(b)}">`).join('')}</datalist></div>
     </div>
     ${imageField('pt-brandImage', '廠牌圖片上傳與預覽（同廠牌共用 Logo）', p.brandImage)}
-    <label>零件名稱</label><input id="pt-name" value="${esc(p.name)}">
+    <div class="part-name-image-row">
+      <div class="part-name-field"><label>零件名稱</label><input id="pt-name" value="${esc(p.name)}"></div>
+      <div class="part-image-field">${imageField('pt-image', '零件圖片上傳與預覽', p.image)}</div>
+    </div>
     <div class="grid2">
       <div><label>零件數量</label><input id="pt-quantity" type="number" value="${p.quantity ?? 0}"></div>
       <div><label>零件單價</label><input id="pt-price" type="number" min="0" value="${p.price ?? 0}"></div>

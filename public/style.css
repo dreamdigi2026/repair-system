@@ -70,6 +70,12 @@ th{background:#f0f4f8;color:#40536a}
 .check-grid label{display:flex;gap:8px;align-items:center;border:1px solid #dde5ec;border-radius:8px;padding:10px;margin:0;color:#1c2733}
 .check-grid input{width:auto}
 .img-preview{max-width:160px;max-height:160px;border-radius:10px;margin-top:8px;display:block;cursor:zoom-in}
+/* 新增/編輯零件：零件圖片上傳放在零件名稱旁邊（同一列右側） */
+.part-name-image-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 14px;align-items:start}
+.part-name-field,.part-image-field{min-width:0}
+.part-image-field input[type=file]{max-width:100%}
+.part-image-field .img-preview{max-width:min(160px,100%)}
+@media(max-width:560px){.part-name-image-row{grid-template-columns:minmax(0,1fr)}}
 .shot-grid{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
 .shot-item{display:flex;flex-direction:column;gap:6px;align-items:center}
 .thumb.shot{width:96px;height:96px;border-radius:10px}
