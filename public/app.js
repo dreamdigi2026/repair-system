@@ -459,10 +459,14 @@ function copyRepair(id) {
 }
 /* 明細零件列（工單/進貨/銷貨共用） */
 let itemRowSeq = 0;
-function itemRowHtml(priceLabel) {
+function itemRowHtml(priceLabel, isPurchase = false) {
   const n = ++itemRowSeq;
-  const options = data('parts').map(p =>
-    `<option value="${p.id}">${esc(p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）</option>`).join('');
+  const options = data('parts').map(p => {
+    const label = isPurchase
+      ? (Number(p.partId) > 0 ? `${esc(p.partId)} - ${esc(p.name)}` : esc(p.name))
+      : `${esc(p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）`;
+    return `<option value="${p.id}">${label}</option>`;
+  }).join('');
   return `<div class="item-row" id="item-row-${n}">
     <div class="grid">
       <div><label>從零件庫存選零件</label>
@@ -1121,7 +1125,10 @@ function viewPurchases() {
 }
 function openPurchaseForm() {
   itemRowSeq = 0;
-  const suppliers = data('suppliers').map(s => `<option value="${s.id}">${esc(s.company)}</option>`).join('');
+  const suppliers = data('suppliers').map(s => {
+    const label = Number(s.companyId) > 0 ? `${esc(s.companyId)} - ${esc(s.company)}` : esc(s.company);
+    return `<option value="${s.id}">${label}</option>`;
+  }).join('');
   openModal(`<h3>新增進貨單</h3>
     <div class="grid2">
       <div><label>供應商</label><select id="pu-supplier"><option value="">未指定</option>${suppliers}</select></div>
@@ -1129,9 +1136,9 @@ function openPurchaseForm() {
     </div>
     ${!data('suppliers').length ? '<small class="hint">尚無供應商，可先到「供應商」分頁新增。</small>' : ''}
     <label>進貨明細（零件可上傳圖片與預覽）</label>
-    <div id="item-rows">${itemRowHtml('進貨單價')}</div>
+    <div id="item-rows">${itemRowHtml('進貨單價', true)}</div>
     <button type="button" class="btn secondary small" style="margin-top:10px"
-      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('進貨單價'))">＋ 加零件</button>
+      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('進貨單價', true))">＋ 加零件</button>
     <label>備註</label><input id="pu-note">
     ${modalFoot('建立進貨單', 'savePurchase()')}`);
 }
