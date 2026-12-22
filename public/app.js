@@ -1442,8 +1442,8 @@ function viewParts() {
         const brand = partBrandInfo(part);
         const supplier = partSupplierInfo(part);
         return `<tr>
-      <td>${cat ? thumb(cat.image, 'sm') + (cat.categoryId === '' || cat.categoryId == null ? '' : esc(cat.categoryId) + ' - ') + esc(cat.name) : ''}</td>
-      <td>${brand ? thumb(brand.image, 'sm') + (brand.brandId === '' || brand.brandId == null ? '' : esc(brand.brandId) + ' - ') + esc(brand.name) : ''}</td><td><b>${esc(part.name)}</b></td>
+      <td>${cat ? thumb(cat.image, 'sm') + esc(cat.name) : ''}</td>
+      <td>${brand ? thumb(brand.image, 'sm') + esc(brand.name) : ''}</td><td><b>${esc(part.name)}</b></td>
       <td>${supplier ? esc(supplier.companyId ?? '') : ''}</td>
       <td>${supplier ? esc(supplier.company) : ''}</td>
       <td>${money(part.price)}</td>
