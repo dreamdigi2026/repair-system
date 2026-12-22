@@ -93,6 +93,11 @@ function normalizeCategory(c) {
     image: str(c.image),
     // 上層分類內部 id；空字串＝主分類，有值＝該分類的子分類
     parentId: str(c.parentId),
+    // 子分類ID：純數字、從 0 開始依子分類建立順序排列，不參雜英文，唯讀；
+    // 主分類為 null，子分類由 renumberSubCategories() 自動編號／重排
+    subCategoryId: str(c.parentId) &&
+      Number.isInteger(c.subCategoryId) && c.subCategoryId >= 0
+      ? c.subCategoryId : null,
     createdAt: c.createdAt || now(),
     updatedAt: c.updatedAt || c.createdAt || now()
   };
@@ -119,6 +124,35 @@ function sanitizeCategoryParents() {
 function renumberCategories() {
   (state.categories || []).forEach((c, i) => { c.categoryId = i; });
 }
+/* 子分類ID：只編給子分類（有上層分類者），純數字從 0 開始依序排列，
+ * 不參雜英文，唯讀；主分類固定 null。既有子分類保留原編號順序，
+ * 新子分類建立時給最大號＋1 接續；刪除子分類或改回
+ * 主分類後，其餘子分類重新排齊 0、1、2… 不跳號。 */
+function makeSubCategoryId() {
+  const ids = (state.categories || [])
+    .filter(c => c.parentId)
+    .map(c => c.subCategoryId)
+    .filter(v => Number.isInteger(v) && v >= 0);
+  return ids.length ? Math.max(...ids) + 1 : 0;
+}
+function renumberSubCategories() {
+  const subs = (state.categories || [])
+    .map((c, index) => ({ c, index }))
+    .filter(({ c }) => c.parentId);
+  subs.sort((a, b) => {
+    // 尚無編號的既有子分類（舊資料遷移）依建立順序排在前面補號；
+    // 新建立／新轉入的子分類建立時已給最大號＋1，會排在最後接續
+    const av = Number.isInteger(a.c.subCategoryId) && a.c.subCategoryId >= 0
+      ? a.c.subCategoryId : -1;
+    const bv = Number.isInteger(b.c.subCategoryId) && b.c.subCategoryId >= 0
+      ? b.c.subCategoryId : -1;
+    return av - bv || a.index - b.index;
+  });
+  subs.forEach(({ c }, i) => { c.subCategoryId = i; });
+  (state.categories || []).forEach(c => {
+    if (!c.parentId) c.subCategoryId = null;
+  });
+}
 function migrateCategories() {
   let changed = false;
   if (!Array.isArray(state.categories)) { state.categories = []; changed = true; }
@@ -139,6 +173,8 @@ function migrateCategories() {
   // 舊版 cat＋數字 ID（含重複／跳號）依建立順序轉換為 0、1、2…
   renumberCategories();
   sanitizeCategoryParents();
+  // 既有子分類啟動時自動編子分類ID（0、1、2…），主分類維持 null
+  renumberSubCategories();
   if (JSON.stringify(state.categories) !== before) changed = true;
   state.parts.forEach(part => {
     let cat = part.categoryId
@@ -1446,7 +1482,10 @@ async function handleApi(req, res, url) {
         image: validateCategoryImage(str(body.image)),
         parentId: validateCategoryParent(body.parentId, '')
       });
+      // 子分類ID 系統自動產生（唯讀，忽略請求夾帶）：新子分類接續下一個號碼
+      if (cat.parentId) cat.subCategoryId = makeSubCategoryId();
       state.categories.push(cat);
+      renumberSubCategories();
       await save();
       return sendJson(res, 200, { ok: true, item: cat, ...statePayload(me, req) });
     }
@@ -1455,12 +1494,17 @@ async function handleApi(req, res, url) {
     if (method === 'PUT') {
       const name = str(body.name);
       validateCategoryName(name, cat.id);
-      // 分類ID（id 與 categoryId）唯讀：忽略請求夾帶的變更
+      // 分類ID（id、categoryId 與 subCategoryId）唯讀：忽略請求夾帶的變更
+      const wasSubCategory = !!cat.parentId;
       cat.name = name;
       cat.image = validateCategoryImage(str(body.image));
       if (body.parentId !== undefined) {
         cat.parentId = validateCategoryParent(body.parentId, cat.id);
       }
+      // 主分類改成子分類時排到最後接續編號；改回主分類時清除子分類ID，
+      // 其餘子分類重新排齊。原本就是子分類（只換上層）保留原編號順序。
+      if (cat.parentId && !wasSubCategory) cat.subCategoryId = makeSubCategoryId();
+      renumberSubCategories();
       cat.updatedAt = now();
       // 分類改名時同步零件上的分類名稱快照
       state.parts.forEach(part => {
@@ -1480,8 +1524,10 @@ async function handleApi(req, res, url) {
         bad(`此分類尚有 ${used.length} 個零件使用中，請先把零件改到其他分類後再刪除`);
       }
       state.categories = state.categories.filter(x => x.id !== id);
-      // 刪除後重新排成 0、1、2…，不跳號；零件以內部 id 連結，不受影響
+      // 刪除後分類ID 與子分類ID 都重新排成 0、1、2…，不跳號；
+      // 零件以內部 id 連結，不受影響
       renumberCategories();
+      renumberSubCategories();
       await save();
       return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }

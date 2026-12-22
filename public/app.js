@@ -1512,11 +1512,10 @@ function viewParts() {
     categoryPage * CATEGORY_PAGE_SIZE);
   const categoryPagination = categoryPaginationHtml(totalCategoryPages);
   const categoryRows = pagedCategories.map(({ cat: c, depth }) => {
-    const parentName = categoryParentName(c);
     return `<tr><td>${thumb(c.image)}</td><td>${esc(c.categoryId)}</td>
+      <td>${esc(c.subCategoryId ?? '—')}</td>
       <td style="padding-left:${12 + depth * 28}px">${depth ? '└ ' : ''}<b>${esc(c.name)}</b>
         <span class="badge">${depth ? '子分類' : '主分類'}</span></td>
-      <td>${esc(parentName || '—')}</td>
       <td>${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openCategoryForm('', '${c.id}')">新增子分類</button>
         <button class="btn secondary small" onclick="openCategoryForm('${c.id}')">編輯</button>
@@ -1561,8 +1560,8 @@ function viewParts() {
     <div id="parts-categories-panel" ${partsTab === 'categories' ? '' : 'hidden'}>
       <div class="section">
         <h3>分類管理</h3>
-        ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類ID</th><th>分類名稱</th>
-          <th>上層分類</th><th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>${categoryPagination}`
+        ${categories.length ? `<table><thead><tr><th>分類圖片</th><th>分類ID</th><th>子分類ID</th><th>分類名稱</th>
+          <th>操作</th></tr></thead><tbody>${categoryRows}</tbody></table>${categoryPagination}`
           : '<div class="empty">尚無分類，請按「新增分類」建立</div>'}
       </div>
     </div>
@@ -1627,6 +1626,16 @@ async function clearStockMovements() {
     renderApp(); toast('庫存異動紀錄已清除');
   } catch (e) { toast(e.message); }
 }
+/* 子分類ID 唯讀顯示：選上層分類（子分類）時顯示現有編號或自動產生提示，
+ * 無上層（主分類）顯示 —。實際編號由伺服器自動產生。 */
+function updateCategorySubIdField() {
+  const sel = document.getElementById('cat-parentId');
+  const input = document.getElementById('cat-subCategoryId');
+  if (!sel || !input) return;
+  input.value = sel.value
+    ? (input.dataset.current || '系統自動產生（從 0 開始）')
+    : '—（主分類）';
+}
 function openCategoryForm(id, presetParentId) {
   const c = data('categories').find(x => x.id === id) || {};
   // 從操作欄「新增子分類」開啟時，自動預選該分類為上層分類
@@ -1640,10 +1649,13 @@ function openCategoryForm(id, presetParentId) {
   openModal(`<h3>${id ? '編輯' : presetParentId ? '新增子分類' : '新增分類'}</h3>
     <label>分類ID</label>
     <input class="readonly" value="${esc(c.categoryId ?? '系統自動產生（從 0 開始）')}" readonly>
+    <label>子分類ID</label>
+    <input class="readonly" id="cat-subCategoryId" data-current="${esc(c.subCategoryId ?? '')}"
+      value="${esc(c.subCategoryId ?? (selectedParentId ? '系統自動產生（從 0 開始）' : '—（主分類）'))}" readonly>
     <label>分類名稱（必填，不可重複）</label>
     <input id="cat-name" value="${esc(c.name)}" placeholder="例如：SSD、記憶體">
     <label>上層分類</label>
-    <select id="cat-parentId">
+    <select id="cat-parentId" onchange="updateCategorySubIdField()">
       <option value="" ${!selectedParentId ? 'selected' : ''}>無上層（主分類）</option>
       ${parentOptions}
     </select>
