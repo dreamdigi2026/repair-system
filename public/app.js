@@ -1357,6 +1357,11 @@ function partCategoryInfo(part) {
   // 舊零件只有分類文字、尚無對應分類時，仍顯示原分類文字不遺失
   return part.category ? { id: '', categoryId: '', name: part.category, image: '' } : null;
 }
+function stockWarningHtml(part) {
+  const quantity = Number(part && part.quantity) || 0;
+  return quantity < 2
+    ? `<span class="badge warn">庫存不足（${quantity}）</span>` : '';
+}
 function viewParts() {
   const categories = data('categories');
   const brands = data('brands');
@@ -1429,7 +1434,7 @@ function viewParts() {
       </select>
     </div>` +
     (list.length ? `<table><thead><tr><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
-      <th>供應商ID</th><th>供應商名稱</th><th>零件單價</th><th>操作</th></tr></thead>
+      <th>供應商ID</th><th>供應商名稱</th><th>零件單價</th><th>庫存警示</th><th>操作</th></tr></thead>
       <tbody>${list.map(part => {
         const cat = partCategoryInfo(part);
         const brand = partBrandInfo(part);
@@ -1440,6 +1445,7 @@ function viewParts() {
       <td>${supplier ? esc(supplier.companyId ?? '') : ''}</td>
       <td>${supplier ? esc(supplier.company) : ''}</td>
       <td>${money(part.price)}</td>
+      <td>${stockWarningHtml(part)}</td>
       <td>${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openPartForm('${part.id}')">編輯</button>
         <button class="btn danger small" onclick="deleteDoc('parts','${part.id}','確定刪除此零件？')">刪除</button></div>` : ''}</td></tr>`;
