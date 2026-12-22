@@ -1388,6 +1388,8 @@ function viewParts() {
       supplierCode: supplier ? supplier.companyId : ''
     });
   });
+  // 目前篩選/搜尋結果中有任一零件庫存低於 2，才顯示整個庫存警示欄位
+  const showStockWarning = list.some(part => (Number(part.quantity) || 0) < 2);
   const moves = (S.data.stockMovements || []).slice(-20).reverse();
   const categoryRows = categories.map(c => {
     return `<tr><td>${thumb(c.image)}</td><td>${esc(c.categoryId)}</td>
@@ -1434,7 +1436,7 @@ function viewParts() {
       </select>
     </div>` +
     (list.length ? `<table><thead><tr><th>零件分類</th><th>廠牌</th><th>零件名稱</th>
-      <th>供應商ID</th><th>供應商名稱</th><th>零件單價</th><th>庫存警示</th><th>操作</th></tr></thead>
+      <th>供應商ID</th><th>供應商名稱</th><th>零件單價</th>${showStockWarning ? '<th>庫存警示</th>' : ''}<th>操作</th></tr></thead>
       <tbody>${list.map(part => {
         const cat = partCategoryInfo(part);
         const brand = partBrandInfo(part);
@@ -1445,7 +1447,7 @@ function viewParts() {
       <td>${supplier ? esc(supplier.companyId ?? '') : ''}</td>
       <td>${supplier ? esc(supplier.company) : ''}</td>
       <td>${money(part.price)}</td>
-      <td>${stockWarningHtml(part)}</td>
+      ${showStockWarning ? `<td>${stockWarningHtml(part)}</td>` : ''}
       <td>${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openPartForm('${part.id}')">編輯</button>
         <button class="btn danger small" onclick="deleteDoc('parts','${part.id}','確定刪除此零件？')">刪除</button></div>` : ''}</td></tr>`;
