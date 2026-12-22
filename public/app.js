@@ -967,7 +967,7 @@ function itemRowHtml(priceLabel, isPurchase = false) {
           <option value="">請選擇零件</option>${options}</select></div>
       <div><label>數量</label><input id="item-qty-${n}" type="number" min="1" value="1" oninput="updateRepairTotal()"></div>
       <div><label>${priceLabel}</label><input id="item-price-${n}" type="number" min="0" oninput="updateRepairTotal()"></div>
-      <button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>
+      ${isPurchase ? '' : `<button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>`}
     </div>
     <div class="part-info" id="item-info-${n}"></div>
     ${isPurchase ? '' : imageField('item-image-' + n, '零件圖片上傳與預覽', '')}
@@ -1968,8 +1968,6 @@ function openPurchaseForm() {
     <small class="hint">明細零件依供應商篩選；未選供應商顯示全部零件。</small>
     <label>進貨明細</label>
     <div id="item-rows">${itemRowHtml('進貨單價', true)}</div>
-    <button type="button" class="btn secondary small" style="margin-top:10px"
-      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('進貨單價', true))">＋ 加零件</button>
     <label>備註</label><input id="pu-note">
     ${modalFoot('建立進貨單', 'savePurchase()')}`);
 }
