@@ -999,7 +999,7 @@ function itemRowHtml(priceLabel, isPurchase = false, isRepair = false) {
           <option value="">請選擇零件</option>${options}</select></div>
       <div><label>數量</label><input id="item-qty-${n}" type="number" min="1" value="1" oninput="updateRepairTotal()"></div>
       <div><label>${priceLabel}</label><input id="item-price-${n}" type="number" min="0" oninput="updateRepairTotal()"></div>
-      ${(isPurchase || isRepair) ? '' : `<button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>`}
+      ${isPurchase ? '' : `<button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>`}
     </div>
     <div class="part-info" id="item-info-${n}"></div>
     ${(isPurchase || isRepair) ? '' : imageField('item-image-' + n, '零件圖片上傳與預覽', '')}
@@ -1073,6 +1073,8 @@ function openRepairForm() {
     <label>故障描述</label><textarea id="rp-issue" rows="2"></textarea>
     <label>隨附配件</label><input id="rp-accessories" placeholder="例如：充電器、滑鼠">
     <div id="item-rows">${itemRowHtml('庫存金額（單價）', false, true)}</div>
+    <button type="button" class="btn secondary small" style="margin:6px 0"
+      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('庫存金額（單價）', false, true))">＋ 加零件</button>
     <div class="grid2">
       <div><label>工資</label><input id="rp-labor" type="number" min="0" value="0" oninput="updateRepairTotal()"></div>
       <div><label>訂金</label><input id="rp-deposit" type="number" min="0" value="0" oninput="updateRepairTotal()"></div>
