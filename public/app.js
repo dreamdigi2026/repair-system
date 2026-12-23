@@ -994,7 +994,7 @@ function itemRowHtml(priceLabel, isPurchase = false, isRepair = false) {
   return `<div class="item-row" id="item-row-${n}"${isPurchase ? ' data-purchase="1"' : ''}${isRepair ? ' data-repair="1"' : ''}>
     <div class="grid">
       <div><label>從零件庫存選零件</label>
-        ${isRepair ? `<input id="item-search-${n}" type="search" placeholder="搜尋零件名稱／分類／廠牌…" oninput="filterRepairPartOptions(${n})">` : ''}
+        ${isRepair ? `<input id="item-search-${n}" class="repair-part-search" type="search" placeholder="搜尋零件名稱／分類／廠牌…" oninput="filterRepairPartOptions(${n})">` : ''}
         <select id="item-part-${n}" onchange="onItemPartChange(${n})">
           <option value="">請選擇零件</option>${options}</select></div>
       <div><label>數量</label><input id="item-qty-${n}" type="number" min="1" value="1" oninput="updateRepairTotal()"></div>
