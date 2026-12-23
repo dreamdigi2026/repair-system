@@ -2081,15 +2081,17 @@ async function savePart(id) {
 
 /* ---------- 進貨 / 銷貨 ---------- */
 function purchaseStatus(d) { return d && d.status === '未進貨' ? '未進貨' : '已進貨'; }
-function docTable(list, seg, partyLabel, partyField) {
+function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
   const isPurchase = seg === 'purchases';
-  return `<table><thead><tr><th>日期</th><th>${partyLabel}</th><th>${isPurchase ? '進貨明細' : '明細'}</th>${isPurchase ? '<th>狀態</th>' : ''}<th>總金額</th><th>操作</th></tr></thead>
-    <tbody>${list.map(d => `<tr><td>${esc(d.date)}</td><td>${esc(d[partyField])}</td>
+  // 未進貨管理只顯示進貨明細欄與操作欄；已進貨管理與銷貨維持原欄位
+  const showMeta = !pendingOnly;
+  return `<table><thead><tr>${showMeta ? `<th>日期</th><th>${partyLabel}</th>` : ''}<th>${isPurchase ? '進貨明細' : '明細'}</th>${showMeta && isPurchase ? '<th>狀態</th>' : ''}${showMeta ? '<th>總金額</th>' : ''}<th>操作</th></tr></thead>
+    <tbody>${list.map(d => `<tr>${showMeta ? `<td>${esc(d.date)}</td><td>${esc(d[partyField])}</td>` : ''}
     <td>${(d.items || []).map(i => isPurchase
       ? `${thumb(i.image, 'sm')}${esc(i.brand)} ${esc(i.name)} × ${i.quantity}，進貨單價 ${money(i.price)}，小計 ${money((Number(i.price) || 0) * (Number(i.quantity) || 0))}`
       : `${thumb(i.image, 'sm')}${esc(i.brand)} ${esc(i.name)} × ${i.quantity}`).join('<br>')}</td>
-    ${isPurchase ? `<td><span class="badge">${purchaseStatus(d)}</span></td>` : ''}
-    <td>${money(d.total)}</td>
+    ${showMeta && isPurchase ? `<td><span class="badge">${purchaseStatus(d)}</span></td>` : ''}
+    ${showMeta ? `<td>${money(d.total)}</td>` : ''}
     <td>${isAdmin() ? `<div class="actions">${isPurchase && purchaseStatus(d) === '未進貨'
       ? `<button class="btn secondary small" onclick="openPurchaseForm('${d.id}')">編輯</button>
       <button class="btn small" onclick="markPurchaseReceived('${d.id}')">標記已進貨</button>` : ''}
@@ -2156,7 +2158,7 @@ function viewPurchases() {
       <button class="${purchasesTab === 'received' ? 'active' : ''}" aria-pressed="${purchasesTab === 'received'}"
         onclick="setPurchasesTab('received')">已進貨管理（${receivedCount}）</button>
     </div>` +
-    (list.length ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName') + pagination
+    (list.length ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName', purchasesTab !== 'received') + pagination
       : `<div class="empty">尚無${purchasesTab === 'received' ? '已進貨' : '未進貨'}單</div>`);
 }
 function openPurchaseForm(id = '') {
