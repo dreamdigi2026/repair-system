@@ -124,7 +124,7 @@ th{background:#f0f4f8;color:#40536a}
 .item-row .grid{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end}
 .repair-part-filters{display:flex;gap:8px;margin-bottom:10px}
 .repair-part-filters select,.repair-part-filters input{min-width:0}
-.repair-part-filters .repair-part-search{flex:1 1 0}
+.repair-part-filters .repair-part-search{flex:1.5 1 6em}
 .repair-part-filters select{flex:1 1 11em}
 @media(max-width:560px){.repair-part-filters{flex-wrap:wrap}.repair-part-filters .repair-part-search{flex:1 1 100%}.repair-part-filters select{flex:1 1 calc(50% - 4px)}}
 .thumb.repair-part-preview{width:64px;height:64px;flex:none}
