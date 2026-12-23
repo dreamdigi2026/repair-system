@@ -1874,6 +1874,30 @@ async function handleApi(req, res, url) {
     if (method === 'PUT' && id) {
       const doc = state.purchases.find(x => x.id === id);
       if (!doc) throw new HttpError(404, '找不到進貨單');
+      // 編輯未進貨單：帶供應商／明細／日期／備註時更新內容，儲存不入庫；
+      // 已進貨單不可編輯（避免庫存與成本不一致）
+      const isEdit = ['supplierId', 'items', 'date', 'note'].some(k => k in body);
+      if (isEdit) {
+        if (normalizePurchaseStatus(doc.status) === '已進貨') bad('已進貨單不可編輯');
+        if (body.status === '已進貨') bad('編輯未進貨單不會入庫，請先儲存再標記已進貨');
+        const supplierId = 'supplierId' in body ? str(body.supplierId) : str(doc.supplierId);
+        const supplier = supplierId ? state.suppliers.find(s => s.id === supplierId) : null;
+        if (supplierId && !supplier) bad('找不到所選供應商，請重新選擇');
+        // 未帶明細時保留原明細快照（零件已刪除也能改供應商／日期／備註）
+        const norm = 'items' in body ? normalizeItems(body.items, 'price') : null;
+        if (norm) norm.forEach(n => { if (n.price < 0) bad('進貨單價不可小於 0'); });
+        doc.supplierId = supplierId;
+        doc.supplierName = supplier ? supplier.company : '';
+        if ('date' in body) doc.date = str(body.date) || doc.date;
+        if ('note' in body) doc.note = str(body.note);
+        if (norm) {
+          doc.items = snapshotItems(norm);
+          doc.total = norm.reduce((a, n) => a + n.price * n.quantity, 0);
+        }
+        doc.status = '未進貨'; doc.receivedAt = '';
+        await save();
+        return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
+      }
       if (body.status === '已進貨') {
         if (normalizePurchaseStatus(doc.status) !== '已進貨') receivePurchase(doc);
       } else if (body.status === '未進貨') {

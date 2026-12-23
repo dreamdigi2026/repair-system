@@ -1009,10 +1009,10 @@ function onRepairMainCategoryChange(n) {
   filterRepairPartOptions(n);
 }
 let itemRowSeq = 0;
-function itemRowHtml(priceLabel, isPurchase = false, isRepair = false) {
+function itemRowHtml(priceLabel, isPurchase = false, isRepair = false, preset = null) {
   const n = ++itemRowSeq;
   const options = isPurchase
-    ? purchasePartOptions()
+    ? purchasePartOptions(preset ? preset.partId : '')
     : isRepair
       ? repairPartOptions()
       : data('parts').map(p =>
@@ -1032,9 +1032,9 @@ function itemRowHtml(priceLabel, isPurchase = false, isRepair = false) {
         </div>` : ''}
         <select id="item-part-${n}" onchange="onItemPartChange(${n})">
           <option value="">請選擇零件</option>${options}</select></div>
-      <div><label>數量</label><input id="item-qty-${n}" type="number" min="1" value="1" oninput="updateRepairTotal()"></div>
-      <div><label>${priceLabel}</label><input id="item-price-${n}" type="number" min="0" oninput="updateRepairTotal()"></div>
-      ${isPurchase ? '' : `<button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>`}
+      <div><label>數量</label><input id="item-qty-${n}" type="number" min="1" value="${preset ? esc(preset.quantity) : 1}" oninput="updateRepairTotal()"></div>
+      <div><label>${priceLabel}</label><input id="item-price-${n}" type="number" min="0" value="${preset ? esc(preset.price) : ''}" oninput="updateRepairTotal()"></div>
+      ${(isPurchase && !(preset && preset.allowRemove)) ? '' : `<button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>`}
     </div>
     <div class="part-info" id="item-info-${n}"></div>
     ${(isPurchase || isRepair) ? '' : imageField('item-image-' + n, '零件圖片上傳與預覽', '')}
@@ -2089,7 +2089,8 @@ function docTable(list, seg, partyLabel, partyField) {
     <td>${(d.items || []).map(i => `${thumb(i.image, 'sm')}${esc(i.brand)} ${esc(i.name)} × ${i.quantity}`).join('<br>')}</td>
     <td>${money(d.total)}</td>
     <td>${isAdmin() ? `<div class="actions">${isPurchase && purchaseStatus(d) === '未進貨'
-      ? `<button class="btn small" onclick="markPurchaseReceived('${d.id}')">標記已進貨</button>` : ''}
+      ? `<button class="btn secondary small" onclick="openPurchaseForm('${d.id}')">編輯</button>
+      <button class="btn small" onclick="markPurchaseReceived('${d.id}')">標記已進貨</button>` : ''}
       <button class="btn danger small"
       onclick="deleteDoc('${seg}','${d.id}','${isPurchase && purchaseStatus(d) === '未進貨' ? '確定刪除此未進貨單？不影響庫存。' : '確定刪除？庫存會還原。'}')">刪除</button></div>` : ''}</td></tr>`).join('')}
     </tbody></table>`;
@@ -2156,35 +2157,56 @@ function viewPurchases() {
     (list.length ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName') + pagination
       : `<div class="empty">尚無${purchasesTab === 'received' ? '已進貨' : '未進貨'}單</div>`);
 }
-function openPurchaseForm() {
+function openPurchaseForm(id = '') {
   closeModal();
   itemRowSeq = 0;
+  const doc = id ? data('purchases').find(d => d.id === id) : null;
+  if (id && !doc) { toast('找不到進貨單'); return; }
+  if (doc && purchaseStatus(doc) !== '未進貨') { toast('已進貨單不可編輯'); return; }
   const suppliers = data('suppliers').map(s =>
-    `<option value="${s.id}">${purchaseIdLabel(s.companyId, s.company)}</option>`).join('');
-  openModal(`<h3>新增進貨單</h3>
+    `<option value="${s.id}"${doc && doc.supplierId === s.id ? ' selected' : ''}>${purchaseIdLabel(s.companyId, s.company)}</option>`).join('');
+  const items = doc && (doc.items || []).length ? doc.items : [null];
+  const rows = items.map(i => itemRowHtml('進貨單價', true, false,
+    i ? { partId: i.partId, quantity: i.quantity, price: i.price, allowRemove: items.length > 1 } : null)).join('');
+  openModal(`<h3>${doc ? '編輯未進貨單' : '新增進貨單'}</h3>
     <div class="grid2">
       <div><label>供應商</label><select id="pu-supplier" onchange="refreshPurchasePartOptions()"><option value="">未指定</option>${suppliers}</select></div>
-      <div><label>日期</label><input id="pu-date" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
-      <div><label>進貨狀態</label><select id="pu-status">
+      <div><label>日期</label><input id="pu-date" type="date" value="${doc ? esc(doc.date) : new Date().toISOString().slice(0, 10)}"></div>
+      <div><label>進貨狀態</label><select id="pu-status"${doc ? ' disabled' : ''}>
         <option value="未進貨" selected>未進貨（不入庫）</option>
-        <option value="已進貨">已進貨（入庫並更新成本）</option></select></div>
+        ${doc ? '' : '<option value="已進貨">已進貨（入庫並更新成本）</option>'}</select></div>
     </div>
     ${!data('suppliers').length ? '<small class="hint">尚無供應商，可先到「供應商」分頁新增。</small>' : ''}
-    <small class="hint">明細零件依供應商篩選；未選供應商顯示全部零件。</small>
+    <small class="hint">明細零件依供應商篩選；未選供應商顯示全部零件。${doc ? '編輯儲存不會入庫，標記已進貨後才入庫。' : ''}</small>
     <label>進貨明細</label>
-    <div id="item-rows">${itemRowHtml('進貨單價', true)}</div>
-    <label>備註</label><input id="pu-note">
-    ${modalFoot('建立進貨單', 'savePurchase()')}`);
+    <div id="item-rows">${rows}</div>
+    <label>備註</label><input id="pu-note" value="${doc ? esc(doc.note || '') : ''}">
+    ${modalFoot(doc ? '儲存變更' : '建立進貨單', doc ? `savePurchase('${doc.id}')` : 'savePurchase()')}`);
+  if (doc) {
+    refreshPurchasePartOptions();
+    // 顯示已選零件資訊，但保留原進貨單價（onItemPartChange 會帶入庫存單價）
+    items.forEach((i, idx) => {
+      if (!i) return;
+      onItemPartChange(idx + 1);
+      const priceEl = document.getElementById('item-price-' + (idx + 1));
+      if (priceEl) priceEl.value = i.price;
+    });
+  }
 }
-async function savePurchase() {
-  const status = val('pu-status') || '未進貨';
-  const saved = await submitModal(() => api('/api/purchases', 'POST', {
+async function savePurchase(id = '') {
+  const status = id ? '未進貨' : (val('pu-status') || '未進貨');
+  const payload = {
     supplierId: val('pu-supplier'), date: val('pu-date'), status,
     items: collectItems(), note: val('pu-note')
-  }), status === '已進貨' ? '進貨單已建立，零件已入庫' : '未進貨單已建立，尚未入庫');
+  };
+  const saved = await submitModal(() => id
+    ? api('/api/purchases/' + id, 'PUT', payload)
+    : api('/api/purchases', 'POST', payload),
+    id ? '未進貨單已更新，尚未入庫'
+      : status === '已進貨' ? '進貨單已建立，零件已入庫' : '未進貨單已建立，尚未入庫');
   if (saved) {
     purchasesTab = status === '已進貨' ? 'received' : 'pending';
-    // 新增進貨跳到其所在頁；若目前搜尋看不到新進貨單，先清除搜尋再跳頁
+    // 新增／編輯進貨跳到其所在頁；若目前搜尋看不到該進貨單，先清除搜尋再跳頁
     let idx = saved.item
       ? filteredPurchases().findIndex(doc => doc.id === saved.item.id) : -1;
     if (idx < 0 && saved.item) {
