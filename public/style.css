@@ -122,7 +122,7 @@ th{background:#f0f4f8;color:#40536a}
 @media(max-width:560px){.grid2{grid-template-columns:1fr}.radio-cards{grid-template-columns:1fr}}
 .item-row{border:1px solid #dde5ec;border-radius:10px;padding:12px;margin-top:10px}
 .item-row .grid{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end}
-.repair-part-filters{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:8px;margin-bottom:10px}
+.repair-part-filters{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px}
 .repair-part-filters select,.repair-part-filters input{min-width:0}
 @media(max-width:560px){.repair-part-filters{grid-template-columns:1fr 1fr}.repair-part-filters .repair-part-search{grid-column:1/-1}}
 .thumb.repair-part-preview{width:64px;height:64px;flex:none}
