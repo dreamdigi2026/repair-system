@@ -2083,12 +2083,12 @@ async function savePart(id) {
 function purchaseStatus(d) { return d && d.status === '未進貨' ? '未進貨' : '已進貨'; }
 function docTable(list, seg, partyLabel, partyField) {
   const isPurchase = seg === 'purchases';
-  return `<table><thead><tr><th>日期</th><th>${partyLabel}</th>${isPurchase ? '<th>狀態</th>' : ''}<th>${isPurchase ? '進貨明細' : '明細'}</th><th>總金額</th><th>操作</th></tr></thead>
+  return `<table><thead><tr><th>日期</th><th>${partyLabel}</th><th>${isPurchase ? '進貨明細' : '明細'}</th>${isPurchase ? '<th>狀態</th>' : ''}<th>總金額</th><th>操作</th></tr></thead>
     <tbody>${list.map(d => `<tr><td>${esc(d.date)}</td><td>${esc(d[partyField])}</td>
-    ${isPurchase ? `<td><span class="badge">${purchaseStatus(d)}</span></td>` : ''}
     <td>${(d.items || []).map(i => isPurchase
       ? `${thumb(i.image, 'sm')}${esc(i.brand)} ${esc(i.name)} × ${i.quantity}，進貨單價 ${money(i.price)}，小計 ${money((Number(i.price) || 0) * (Number(i.quantity) || 0))}`
       : `${thumb(i.image, 'sm')}${esc(i.brand)} ${esc(i.name)} × ${i.quantity}`).join('<br>')}</td>
+    ${isPurchase ? `<td><span class="badge">${purchaseStatus(d)}</span></td>` : ''}
     <td>${money(d.total)}</td>
     <td>${isAdmin() ? `<div class="actions">${isPurchase && purchaseStatus(d) === '未進貨'
       ? `<button class="btn secondary small" onclick="openPurchaseForm('${d.id}')">編輯</button>
