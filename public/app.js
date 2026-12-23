@@ -956,17 +956,45 @@ function refreshPurchasePartOptions() {
     sel.value = selectedId;
   });
 }
+/* 維修工單選零件搜尋：依零件名稱／分類（主／子）／廠牌即時篩選下拉選項 */
+function repairPartMatches(p, keyword) {
+  const kw = String(keyword || '').trim().toLowerCase();
+  if (!kw) return true;
+  const brand = partBrandInfo(p);
+  const haystack = [
+    p.name, p.category, p.mainCategory, p.childCategory,
+    partCategoryLabel(p), p.brand, brand ? brand.name : ''
+  ].join(' ').toLowerCase();
+  return kw.split(/\s+/).every(word => haystack.includes(word));
+}
+function repairPartOptions(keyword = '', selectedId = '') {
+  return data('parts')
+    // 已選零件即使不符合目前搜尋也保留選項，避免搜尋改變時遺失已選零件
+    .filter(p => p.id === selectedId || repairPartMatches(p, keyword))
+    .map(p => `<option value="${p.id}"${p.id === selectedId ? ' selected' : ''}>${esc(partCategoryLabel(p) || p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）</option>`)
+    .join('');
+}
+function filterRepairPartOptions(n) {
+  const sel = document.getElementById('item-part-' + n);
+  if (!sel) return;
+  const selectedId = sel.value;
+  sel.innerHTML = `<option value="">請選擇零件</option>${repairPartOptions(val('item-search-' + n), selectedId)}`;
+  sel.value = selectedId;
+}
 let itemRowSeq = 0;
-function itemRowHtml(priceLabel, isPurchase = false) {
+function itemRowHtml(priceLabel, isPurchase = false, isRepair = false) {
   const n = ++itemRowSeq;
   const options = isPurchase
     ? purchasePartOptions()
-    : data('parts').map(p =>
-        `<option value="${p.id}">${esc(p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）</option>`
-      ).join('');
+    : isRepair
+      ? repairPartOptions()
+      : data('parts').map(p =>
+          `<option value="${p.id}">${esc(p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）</option>`
+        ).join('');
   return `<div class="item-row" id="item-row-${n}"${isPurchase ? ' data-purchase="1"' : ''}>
     <div class="grid">
       <div><label>從零件庫存選零件</label>
+        ${isRepair ? `<input id="item-search-${n}" type="search" placeholder="搜尋零件名稱／分類／廠牌…" oninput="filterRepairPartOptions(${n})">` : ''}
         <select id="item-part-${n}" onchange="onItemPartChange(${n})">
           <option value="">請選擇零件</option>${options}</select></div>
       <div><label>數量</label><input id="item-qty-${n}" type="number" min="1" value="1" oninput="updateRepairTotal()"></div>
@@ -1039,9 +1067,9 @@ function openRepairForm() {
     </div>
     <label>故障描述</label><textarea id="rp-issue" rows="2"></textarea>
     <label>隨附配件</label><input id="rp-accessories" placeholder="例如：充電器、滑鼠">
-    <div id="item-rows">${itemRowHtml('庫存金額（單價）')}</div>
+    <div id="item-rows">${itemRowHtml('庫存金額（單價）', false, true)}</div>
     <button type="button" class="btn secondary small" style="margin-top:10px"
-      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('庫存金額（單價）'))">＋ 加零件</button>
+      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('庫存金額（單價）', false, true))">＋ 加零件</button>
     <div class="grid2">
       <div><label>工資</label><input id="rp-labor" type="number" min="0" value="0" oninput="updateRepairTotal()"></div>
       <div><label>訂金</label><input id="rp-deposit" type="number" min="0" value="0" oninput="updateRepairTotal()"></div>
