@@ -1716,7 +1716,7 @@ function viewParts() {
       <td>${thumb(part.image)}</td>
       <td>${esc(main ? main.name : legacy)}</td>
       <td>${esc(child ? child.name : '')}</td>
-      <td>${brand ? thumb(brand.image) : ''}</td>
+      <td>${brand ? thumb(brand.image, 'brand-icon') : ''}</td>
       <td>${brand ? esc(brand.name) : ''}</td><td><b>${esc(part.name)}</b></td>
       <td>${supplier ? esc(supplier.company) : ''}</td>
       <td>${money(part.price)}</td>

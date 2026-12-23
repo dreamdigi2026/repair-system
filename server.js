@@ -2055,7 +2055,7 @@ async function handleApi(req, res, url) {
 }
 
 /* ---------- 靜態檔案 ---------- */
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 function serveStatic(req, res, url) {
   let file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   file = path.normalize(file);
