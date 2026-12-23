@@ -1021,7 +1021,11 @@ function onItemPartChange(n) {
   if (supplier) segments.push(`供應商：${purchaseIdLabel(supplier.companyId, supplier.company)}`);
   if (!isPurchase || Number(p.quantity) > 0) segments.push(`庫存數量：${p.quantity}`);
   if (!isPurchase || Number(p.price) > 0) segments.push(`庫存金額：${money(p.price)}`);
-  info.innerHTML = `${(isPurchase || isRepair) ? '' : thumb(p.image)}<span>${segments.join('　')}</span>`;
+  // 維修工單選零件後顯示零件預覽圖（縮圖可點放大，無圖顯示預設「無圖」），不恢復圖片上傳
+  const preview = isRepair
+    ? (p.image ? thumb(p.image, 'repair-part-preview') : '<span class="thumb repair-part-preview empty">無圖</span>')
+    : isPurchase ? '' : thumb(p.image);
+  info.innerHTML = `${preview}<span>${segments.join('　')}</span>`;
   if (!isPurchase && !isRepair && p.image) {
     document.getElementById('item-image-' + n).value = p.image;
     const prev = document.getElementById('item-image-' + n + '-preview');

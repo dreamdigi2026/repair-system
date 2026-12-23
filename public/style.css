@@ -123,6 +123,8 @@ th{background:#f0f4f8;color:#40536a}
 .item-row{border:1px solid #dde5ec;border-radius:10px;padding:12px;margin-top:10px}
 .item-row .grid{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end}
 .repair-part-search{margin-bottom:10px}
+.thumb.repair-part-preview{width:64px;height:64px;flex:none}
+.thumb.repair-part-preview.empty{display:inline-flex;align-items:center;justify-content:center;color:#7a8a99;font-size:12px;cursor:default;padding:0}
 @media(max-width:560px){.item-row .grid{grid-template-columns:1fr 1fr}}
 .part-info{font-size:13px;color:#40536a;margin-top:8px;display:flex;gap:10px;align-items:center}
 .total-box{background:#f0f5fa;border-radius:10px;padding:14px;margin-top:16px;display:flex;justify-content:space-between;align-items:center}
