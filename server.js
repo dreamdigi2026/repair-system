@@ -1795,9 +1795,27 @@ async function handleApi(req, res, url) {
       resolvePartBrand(o);
       resolvePartSupplier(o);
       list.push(o);
-      if (seg === 'parts') { moveStock(o, 0, '新增零件', ''); }
+      let autoPurchase = null;
+      if (seg === 'parts') {
+        moveStock(o, 0, '新增零件', '');
+        // 新增零件自動導入進貨「未進貨管理」：建立一筆未進貨進貨單
+        // （數量 1、單價帶零件單價、供應商帶零件供應商），未進貨不入庫；
+        // 編輯零件（PUT）不觸發。與零件同一次 save()，不會只建一半。
+        const supplier = state.suppliers.find(s => s.id === o.supplierId);
+        const norm = [{ part: o, quantity: 1, price: num(o.price), image: '' }];
+        autoPurchase = {
+          id: uid(), supplierId: o.supplierId || '',
+          supplierName: supplier ? supplier.company : '',
+          date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }),
+          note: '新增零件自動建立',
+          items: snapshotItems(norm),
+          total: norm.reduce((a, n) => a + n.price * n.quantity, 0),
+          createdAt: now(), status: '未進貨', receivedAt: ''
+        };
+        state.purchases.unshift(autoPurchase);
+      }
       await save();
-      return sendJson(res, 200, { ok: true, item: o, ...statePayload(me, req) });
+      return sendJson(res, 200, { ok: true, item: o, autoPurchase, ...statePayload(me, req) });
     }
     const item = list.find(x => x.id === id);
     if (!item) throw new HttpError(404, '找不到資料');

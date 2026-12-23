@@ -1974,6 +1974,7 @@ function openPartForm(id) {
   const brandOptions = data('brands').map(b =>
     `<option value="${b.id}" ${currentBrand && currentBrand.id === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('');
   openModal(`<h3>${id ? '編輯' : '新增'}零件</h3>
+    ${id ? '' : '<small class="hint">儲存後會自動建立一筆未進貨單（數量 1、單價帶零件單價、供應商帶零件供應商），並跳到進貨「未進貨管理」。</small>'}
     <label>零件ID</label>
     <input class="readonly" value="${esc(p.partId ?? '系統自動產生（從 0 開始）')}" readonly>
     <div class="grid2">
@@ -2051,9 +2052,21 @@ async function savePart(id) {
     supplierId: val('pt-supplierId'), note: val('pt-note') };
   const saved = await submitModal(
     () => api('/api/parts' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body),
-    '零件已儲存');
+    id ? '零件已儲存' : '零件已儲存，已自動建立未進貨單');
   if (saved) {
-    // 新增零件跳到其所在頁；若目前篩選/搜尋看不到新零件，先清除篩選再跳頁
+    // 新增零件：伺服器已自動建立未進貨單，跳轉進貨「未進貨管理」顯示該筆
+    if (!id && saved.autoPurchase) {
+      searchText = '';
+      purchasesTab = 'pending';
+      currentTab = 'purchases';
+      const idx = filteredPurchases()
+        .findIndex(doc => doc.id === saved.autoPurchase.id);
+      purchasePage = idx >= 0 ? Math.floor(idx / PURCHASE_PAGE_SIZE) + 1 : 1;
+      clampPurchasePage();
+      renderApp();
+      return;
+    }
+    // 編輯零件（或無自動進貨單時）留在零件清單，跳到其所在頁
     let idx = saved.item
       ? filteredParts().findIndex(part => part.id === saved.item.id) : -1;
     if (!id && idx < 0 && saved.item) {
