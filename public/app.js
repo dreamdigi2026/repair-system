@@ -2175,6 +2175,114 @@ function purchasePaginationHtml(totalPages, totalCount) {
     <button type="button" onclick="changePurchasePage(${purchasePage + 1})" ${purchasePage >= totalPages ? 'disabled' : ''}>下一頁</button>
   </nav>`;
 }
+/* 未進貨管理「從零件庫存選零件」：搜尋框＋分類／子分類篩選＋零件下拉，
+ * 選零件後帶入進貨單價（零件單價）與供應商，填數量後按「加入未進貨」
+ * 建立未進貨單（不入庫）並顯示在清單 */
+function pendingPurchasePickerHtml() {
+  return `<section class="section pending-part-picker">
+    <h3>從零件庫存選零件</h3>
+    <div class="repair-part-filters">
+      <input id="pending-search" class="repair-part-search" type="search"
+        placeholder="搜尋零件名稱／分類／廠牌…" oninput="filterPendingPurchasePartOptions()">
+      <select id="pending-maincat" title="主分類" onchange="onPendingMainCategoryChange()">
+        <option value="">全部主分類</option>${mainCategories().map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+      </select>
+      <select id="pending-subcat" title="子分類" onchange="filterPendingPurchasePartOptions()" disabled>
+        <option value="">全部子分類</option>
+      </select>
+    </div>
+    <div class="pending-part-grid">
+      <div class="pending-part-select"><label>零件</label>
+        <select id="pending-part" onchange="onPendingPurchasePartChange()">
+          <option value="">請選擇零件</option>${repairPartOptions()}</select></div>
+      <div><label>數量</label><input id="pending-qty" type="number" min="1" step="1" value="1"></div>
+      <div><label>進貨單價</label><input id="pending-price" type="number" min="0" placeholder="選零件後帶入"></div>
+      <div><label>供應商</label><input id="pending-supplier" class="readonly" readonly placeholder="選零件後帶入"></div>
+      <button type="button" class="btn" onclick="addPendingPurchaseFromPart()">加入未進貨</button>
+    </div>
+    <div class="part-info" id="pending-part-info"></div>
+    <small class="hint">${data('parts').length
+      ? '加入後建立未進貨單，不入庫；標記已進貨後才入庫。進貨單價預設帶零件單價、供應商依零件資料自動帶入。'
+      : '尚無零件，請先到「零件庫存」新增零件。'}</small>
+  </section>`;
+}
+function filterPendingPurchasePartOptions() {
+  const sel = document.getElementById('pending-part');
+  if (!sel) return;
+  const selectedId = sel.value;
+  sel.innerHTML = `<option value="">請選擇零件</option>${repairPartOptions(
+    val('pending-search'), selectedId,
+    val('pending-maincat'), val('pending-subcat'))}`;
+  sel.value = selectedId;
+}
+/* 主分類改變時刷新子分類下拉（無主分類／無子分類時停用），再重新篩選 */
+function onPendingMainCategoryChange() {
+  const mainId = val('pending-maincat');
+  const subSel = document.getElementById('pending-subcat');
+  if (subSel) {
+    const subs = subCategoriesOf(mainId);
+    subSel.innerHTML = '<option value="">全部子分類</option>' +
+      subs.map(({ cat: c, depth }) =>
+        `<option value="${c.id}">${esc(categoryIndentLabel(c.name, depth - 1))}</option>`).join('');
+    subSel.disabled = !mainId || !subs.length;
+  }
+  filterPendingPurchasePartOptions();
+}
+function onPendingPurchasePartChange() {
+  const p = data('parts').find(x => x.id === val('pending-part'));
+  const info = document.getElementById('pending-part-info');
+  const priceEl = document.getElementById('pending-price');
+  const supplierEl = document.getElementById('pending-supplier');
+  if (!p) {
+    if (info) info.innerHTML = '';
+    if (priceEl) priceEl.value = '';
+    if (supplierEl) supplierEl.value = '';
+    return;
+  }
+  const supplier = partSupplierInfo(p);
+  if (priceEl) priceEl.value = p.price;
+  if (supplierEl) supplierEl.value = supplier ? supplier.company : '未指定供應商';
+  const brand = partBrandInfo(p);
+  const segments = [
+    partCategoryLabel(p) ? `分類：${esc(partCategoryLabel(p))}` : '',
+    brand ? `廠牌：${esc(brand.name)}` : '',
+    `庫存數量：${p.quantity}`,
+    `零件單價：${money(p.price)}`
+  ].filter(Boolean);
+  const preview = p.image ? thumb(p.image, 'repair-part-preview')
+    : '<span class="thumb repair-part-preview empty">無圖</span>';
+  if (info) info.innerHTML = `${preview}<span>${segments.join('　')}</span>`;
+}
+async function addPendingPurchaseFromPart() {
+  const part = data('parts').find(x => x.id === val('pending-part'));
+  if (!part) return toast('請先從零件庫存選擇零件');
+  const quantity = numVal('pending-qty');
+  if (!(quantity > 0)) return toast('數量必須大於 0');
+  const priceText = val('pending-price');
+  const price = priceText === '' ? Number(part.price) || 0 : Number(priceText);
+  if (!Number.isFinite(price) || price < 0) return toast('進貨單價不可小於 0');
+  const supplier = partSupplierInfo(part);
+  try {
+    const j = await api('/api/purchases', 'POST', {
+      supplierId: supplier ? supplier.id : '',
+      date: new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).format(new Date()),
+      status: '未進貨',
+      items: [{ partId: part.id, quantity, price }],
+      note: '從零件庫存選零件加入'
+    });
+    applyState(j);
+    purchasesTab = 'pending';
+    searchText = '';
+    const idx = j.item
+      ? filteredPurchases().findIndex(doc => doc.id === j.item.id) : -1;
+    purchasePage = idx >= 0 ? Math.floor(idx / PURCHASE_PAGE_SIZE) + 1 : 1;
+    clampPurchasePage();
+    renderTab();
+    toast('已加入未進貨管理，尚未入庫');
+  } catch (e) { toast(e.message); }
+}
 function viewPurchases() {
   const list = filteredPurchases();
   const totalPages = purchaseTotalPages();
@@ -2192,6 +2300,7 @@ function viewPurchases() {
       <button class="${purchasesTab === 'received' ? 'active' : ''}" aria-pressed="${purchasesTab === 'received'}"
         onclick="setPurchasesTab('received')">已進貨管理（${receivedCount}）</button>
     </div>` +
+    (purchasesTab === 'pending' && isAdmin() ? pendingPurchasePickerHtml() : '') +
     (list.length ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName', purchasesTab !== 'received') + pagination
       : `<div class="empty">尚無${purchasesTab === 'received' ? '已進貨' : '未進貨'}單</div>`);
 }

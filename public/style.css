@@ -125,6 +125,13 @@ th{background:#f0f4f8;color:#40536a}
 .repair-part-filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .repair-part-filters .repair-part-search{flex:1 1 100%;min-width:0}
 .repair-part-filters select{flex:1 1 calc(50% - 4px);min-width:0}
+/* 未進貨管理「從零件庫存選零件」：零件下拉較寬，數量／進貨單價／供應商／加入按鈕同列，手機換行不溢出 */
+.pending-part-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:end}
+.pending-part-grid label{margin-top:0}
+.pending-part-grid .btn{white-space:nowrap}
+.pending-part-picker .part-info:empty{display:none}
+.pending-part-picker small.hint{display:block;margin-top:8px}
+@media(max-width:760px){.pending-part-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.pending-part-select{grid-column:1/-1}.pending-part-grid .btn{grid-column:1/-1}}
 .thumb.repair-part-preview{width:64px;height:64px;flex:none}
 .thumb.repair-part-preview.empty{display:inline-flex;align-items:center;justify-content:center;color:#7a8a99;font-size:12px;cursor:default;padding:0}
 @media(max-width:560px){.item-row .grid{grid-template-columns:1fr 1fr}}
