@@ -956,8 +956,19 @@ function refreshPurchasePartOptions() {
     sel.value = selectedId;
   });
 }
-/* 維修工單選零件搜尋：依零件名稱／分類（主／子）／廠牌即時篩選下拉選項 */
-function repairPartMatches(p, keyword) {
+/* 維修工單選零件搜尋：搜尋框（名稱／分類／廠牌）與分類／子分類下拉
+ * 同時篩選零件下拉選項；先選主分類，再選子分類（每一列各自篩選） */
+function repairPartMatches(p, keyword, mainId = '', childId = '') {
+  if (mainId || childId) {
+    const { main, child, effective } = partCategorySelection(p);
+    if (mainId && (!main || main.id !== mainId)) return false;
+    if (childId) {
+      const ids = categorySubtreeIds(childId);
+      const hit = (child && ids.has(child.id)) ||
+        (effective && ids.has(effective.id));
+      if (!hit) return false;
+    }
+  }
   const kw = String(keyword || '').trim().toLowerCase();
   if (!kw) return true;
   const brand = partBrandInfo(p);
@@ -967,10 +978,10 @@ function repairPartMatches(p, keyword) {
   ].join(' ').toLowerCase();
   return kw.split(/\s+/).every(word => haystack.includes(word));
 }
-function repairPartOptions(keyword = '', selectedId = '') {
+function repairPartOptions(keyword = '', selectedId = '', mainId = '', childId = '') {
   return data('parts')
-    // 已選零件即使不符合目前搜尋也保留選項，避免搜尋改變時遺失已選零件
-    .filter(p => p.id === selectedId || repairPartMatches(p, keyword))
+    // 已選零件即使不符合目前篩選也保留選項，避免篩選改變時遺失已選零件
+    .filter(p => p.id === selectedId || repairPartMatches(p, keyword, mainId, childId))
     .map(p => `<option value="${p.id}"${p.id === selectedId ? ' selected' : ''}>${esc(partCategoryLabel(p) || p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）</option>`)
     .join('');
 }
@@ -978,8 +989,23 @@ function filterRepairPartOptions(n) {
   const sel = document.getElementById('item-part-' + n);
   if (!sel) return;
   const selectedId = sel.value;
-  sel.innerHTML = `<option value="">請選擇零件</option>${repairPartOptions(val('item-search-' + n), selectedId)}`;
+  sel.innerHTML = `<option value="">請選擇零件</option>${repairPartOptions(
+    val('item-search-' + n), selectedId,
+    val('item-maincat-' + n), val('item-subcat-' + n))}`;
   sel.value = selectedId;
+}
+/* 主分類改變時刷新該列子分類下拉（無主分類／無子分類時停用），再重新篩選 */
+function onRepairMainCategoryChange(n) {
+  const mainId = val('item-maincat-' + n);
+  const subSel = document.getElementById('item-subcat-' + n);
+  if (subSel) {
+    const subs = subCategoriesOf(mainId);
+    subSel.innerHTML = '<option value="">全部子分類</option>' +
+      subs.map(({ cat: c, depth }) =>
+        `<option value="${c.id}">${esc(categoryIndentLabel(c.name, depth - 1))}</option>`).join('');
+    subSel.disabled = !mainId || !subs.length;
+  }
+  filterRepairPartOptions(n);
 }
 let itemRowSeq = 0;
 function itemRowHtml(priceLabel, isPurchase = false, isRepair = false) {
@@ -994,7 +1020,15 @@ function itemRowHtml(priceLabel, isPurchase = false, isRepair = false) {
   return `<div class="item-row" id="item-row-${n}"${isPurchase ? ' data-purchase="1"' : ''}${isRepair ? ' data-repair="1"' : ''}>
     <div class="grid">
       <div><label>從零件庫存選零件</label>
-        ${isRepair ? `<input id="item-search-${n}" class="repair-part-search" type="search" placeholder="搜尋零件名稱／分類／廠牌…" oninput="filterRepairPartOptions(${n})">` : ''}
+        ${isRepair ? `<div class="repair-part-filters">
+          <input id="item-search-${n}" class="repair-part-search" type="search" placeholder="搜尋零件名稱／分類／廠牌…" oninput="filterRepairPartOptions(${n})">
+          <select id="item-maincat-${n}" title="主分類" onchange="onRepairMainCategoryChange(${n})">
+            <option value="">全部主分類</option>${mainCategories().map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+          </select>
+          <select id="item-subcat-${n}" title="子分類" onchange="filterRepairPartOptions(${n})" disabled>
+            <option value="">全部子分類</option>
+          </select>
+        </div>` : ''}
         <select id="item-part-${n}" onchange="onItemPartChange(${n})">
           <option value="">請選擇零件</option>${options}</select></div>
       <div><label>數量</label><input id="item-qty-${n}" type="number" min="1" value="1" oninput="updateRepairTotal()"></div>
