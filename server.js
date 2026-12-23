@@ -73,6 +73,25 @@ function migrateRepairSheets() {
   return changed;
 }
 
+/* 進貨狀態：未進貨／已進貨；舊進貨單無狀態預設已進貨（已入庫），不遺失 */
+function normalizePurchaseStatus(v){return v==='未進貨'?'未進貨':'已進貨';}
+function migratePurchases(){
+  let changed=false;
+  if(!Array.isArray(state.purchases)){state.purchases=[];changed=true;}
+  state.purchases.forEach(d=>{
+    const st=normalizePurchaseStatus(d.status);
+    if(d.status!==st){d.status=st;changed=true;}
+    if(st==='已進貨'&&!d.receivedAt){d.receivedAt=d.createdAt||d.date||now();changed=true;}
+  });
+  return changed;
+}
+function receivePurchase(doc,norm){
+  // 已進貨才入庫並更新成本（零件單價=進貨單價）
+  if(norm){applyItemImages(norm);norm.forEach(n=>{n.part.price=n.price;moveStock(n.part,n.quantity,'進貨入庫',doc.id);});}
+  else{(doc.items||[]).forEach(i=>{const part=state.parts.find(x=>x.id===i.partId);if(part){part.price=num(i.price);moveStock(part,num(i.quantity),'進貨入庫',doc.id);}});}
+  doc.status='已進貨';doc.receivedAt=now();
+}
+
 /* 零件分類：分類ID 為純數字、從 0 開始依建立順序排列（0、1、2…），
  * 不參雜英文，唯讀且唯一；分類名稱不可重複。舊版 cat＋8 位數字 ID
  * 啟動時自動轉換為數字序號。零件以內部 id 連結分類（part.categoryId），
@@ -799,7 +818,8 @@ async function initStorage() {
     const migratedLoginLogs = migrateLoginLogs();
     const migratedBlockedIps = migrateBlockedIps();
     const migratedLoginFailures = migrateLoginFailures();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps || migratedLoginFailures) await save();
+    const migratedPurchases = migratePurchases();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps || migratedLoginFailures || migratedPurchases) await save();
     console.log('資料儲存：Neon Postgres');
   } else {
     try {
@@ -814,7 +834,8 @@ async function initStorage() {
     const migratedLoginLogs = migrateLoginLogs();
     const migratedBlockedIps = migrateBlockedIps();
     const migratedLoginFailures = migrateLoginFailures();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps || migratedLoginFailures) save();
+    const migratedPurchases = migratePurchases();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps || migratedLoginFailures || migratedPurchases) save();
     console.log('資料儲存：本機 JSON 檔 ' + DATA_FILE);
   }
 }
@@ -971,7 +992,7 @@ function stats() {
     lowStock: state.parts.filter(p => num(p.quantity) <= num(p.safetyStock)).length,
     monthSales: state.sales.filter(s => (s.date || '').startsWith(month))
       .reduce((a, s) => a + num(s.total), 0),
-    monthPurchases: state.purchases.filter(s => (s.date || '').startsWith(month))
+    monthPurchases: state.purchases.filter(s => normalizePurchaseStatus(s.status) === '已進貨' && (s.date || '').startsWith(month))
       .reduce((a, s) => a + num(s.total), 0),
     monthRepairRevenue: state.repairs.filter(r => (r.createdAt || '').startsWith(month))
       .reduce((a, r) => a + repairTotal(r), 0),
@@ -1119,7 +1140,7 @@ function buildReport() {
     months[m][key] += amt;
   };
   state.sales.forEach(s => bump(s.date, 'sales', num(s.total)));
-  state.purchases.forEach(s => bump(s.date, 'purchases', num(s.total)));
+  state.purchases.filter(s => normalizePurchaseStatus(s.status) === '已進貨').forEach(s => bump(s.date, 'purchases', num(s.total)));
   state.repairs.forEach(r => bump(r.createdAt, 'repairs', repairTotal(r)));
   const topParts = {};
   [...state.sales, ...state.repairs].forEach(doc => (doc.items || []).forEach(i => {
@@ -1130,7 +1151,7 @@ function buildReport() {
     topParts: Object.entries(topParts).map(([name, quantity]) => ({ name, quantity }))
       .sort((a, b) => b.quantity - a.quantity).slice(0, 10),
     totalSales: state.sales.reduce((a, s) => a + num(s.total), 0),
-    totalPurchases: state.purchases.reduce((a, s) => a + num(s.total), 0),
+    totalPurchases: state.purchases.filter(s => normalizePurchaseStatus(s.status) === '已進貨').reduce((a, s) => a + num(s.total), 0),
     totalRepairs: state.repairs.reduce((a, r) => a + repairTotal(r), 0)
   };
 }
@@ -1824,18 +1845,29 @@ async function handleApi(req, res, url) {
         supplierName: (state.suppliers.find(s => s.id === body.supplierId) || {}).company || str(body.supplierName),
         date: str(body.date) || now().slice(0, 10), note: str(body.note),
         items: snapshotItems(norm),
-        total: norm.reduce((a, n) => a + n.price * n.quantity, 0), createdAt: now()
+        total: norm.reduce((a, n) => a + n.price * n.quantity, 0), createdAt: now(),
+        status: body.status === '已進貨' ? '已進貨' : '未進貨', receivedAt: ''
       };
-      applyItemImages(norm);
-      norm.forEach(n => moveStock(n.part, n.quantity, '進貨入庫', doc.id));
+      if (doc.status === '已進貨') receivePurchase(doc, norm);
       state.purchases.unshift(doc);
+      await save();
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
+    }
+    if (method === 'PUT' && id) {
+      const doc = state.purchases.find(x => x.id === id);
+      if (!doc) throw new HttpError(404, '找不到進貨單');
+      if (body.status === '已進貨') {
+        if (normalizePurchaseStatus(doc.status) !== '已進貨') receivePurchase(doc);
+      } else if (body.status === '未進貨') {
+        if (normalizePurchaseStatus(doc.status) === '已進貨') bad('已進貨單不可改回未進貨');
+      } else bad('進貨狀態不正確');
       await save();
       return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
     }
     if (method === 'DELETE' && id) {
       const doc = state.purchases.find(x => x.id === id);
       if (!doc) throw new HttpError(404, '找不到進貨單');
-      doc.items.forEach(i => {
+      if (normalizePurchaseStatus(doc.status) === '已進貨') doc.items.forEach(i => {
         const p = state.parts.find(x => x.id === i.partId);
         if (p) moveStock(p, -num(i.quantity), '刪除進貨單', doc.id);
       });
