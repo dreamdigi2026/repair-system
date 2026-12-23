@@ -991,7 +991,7 @@ function itemRowHtml(priceLabel, isPurchase = false, isRepair = false) {
       : data('parts').map(p =>
           `<option value="${p.id}">${esc(p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）</option>`
         ).join('');
-  return `<div class="item-row" id="item-row-${n}"${isPurchase ? ' data-purchase="1"' : ''}>
+  return `<div class="item-row" id="item-row-${n}"${isPurchase ? ' data-purchase="1"' : ''}${isRepair ? ' data-repair="1"' : ''}>
     <div class="grid">
       <div><label>從零件庫存選零件</label>
         ${isRepair ? `<input id="item-search-${n}" type="search" placeholder="搜尋零件名稱／分類／廠牌…" oninput="filterRepairPartOptions(${n})">` : ''}
@@ -999,10 +999,10 @@ function itemRowHtml(priceLabel, isPurchase = false, isRepair = false) {
           <option value="">請選擇零件</option>${options}</select></div>
       <div><label>數量</label><input id="item-qty-${n}" type="number" min="1" value="1" oninput="updateRepairTotal()"></div>
       <div><label>${priceLabel}</label><input id="item-price-${n}" type="number" min="0" oninput="updateRepairTotal()"></div>
-      ${isPurchase ? '' : `<button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>`}
+      ${(isPurchase || isRepair) ? '' : `<button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>`}
     </div>
     <div class="part-info" id="item-info-${n}"></div>
-    ${isPurchase ? '' : imageField('item-image-' + n, '零件圖片上傳與預覽', '')}
+    ${(isPurchase || isRepair) ? '' : imageField('item-image-' + n, '零件圖片上傳與預覽', '')}
   </div>`;
 }
 function onItemPartChange(n) {
@@ -1012,6 +1012,7 @@ function onItemPartChange(n) {
   document.getElementById('item-price-' + n).value = p.price;
   const row = document.getElementById('item-row-' + n);
   const isPurchase = !!(row && row.dataset && row.dataset.purchase);
+  const isRepair = !!(row && row.dataset && row.dataset.repair);
   const displayName = isPurchase ? purchaseIdLabel(p.partId, p.name) : esc(p.name);
   // 進貨明細資訊：供應商ID／零件ID 為 0 不顯示（purchaseIdLabel 處理），
   // 庫存數量／金額為 0 亦不顯示，避免提示文字出現 0
@@ -1020,8 +1021,8 @@ function onItemPartChange(n) {
   if (supplier) segments.push(`供應商：${purchaseIdLabel(supplier.companyId, supplier.company)}`);
   if (!isPurchase || Number(p.quantity) > 0) segments.push(`庫存數量：${p.quantity}`);
   if (!isPurchase || Number(p.price) > 0) segments.push(`庫存金額：${money(p.price)}`);
-  info.innerHTML = `${isPurchase ? '' : thumb(p.image)}<span>${segments.join('　')}</span>`;
-  if (!isPurchase && p.image) {
+  info.innerHTML = `${(isPurchase || isRepair) ? '' : thumb(p.image)}<span>${segments.join('　')}</span>`;
+  if (!isPurchase && !isRepair && p.image) {
     document.getElementById('item-image-' + n).value = p.image;
     const prev = document.getElementById('item-image-' + n + '-preview');
     prev.src = p.image; prev.style.display = 'block';
@@ -1068,8 +1069,6 @@ function openRepairForm() {
     <label>故障描述</label><textarea id="rp-issue" rows="2"></textarea>
     <label>隨附配件</label><input id="rp-accessories" placeholder="例如：充電器、滑鼠">
     <div id="item-rows">${itemRowHtml('庫存金額（單價）', false, true)}</div>
-    <button type="button" class="btn secondary small" style="margin-top:10px"
-      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('庫存金額（單價）', false, true))">＋ 加零件</button>
     <div class="grid2">
       <div><label>工資</label><input id="rp-labor" type="number" min="0" value="0" oninput="updateRepairTotal()"></div>
       <div><label>訂金</label><input id="rp-deposit" type="number" min="0" value="0" oninput="updateRepairTotal()"></div>
