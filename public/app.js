@@ -2184,6 +2184,43 @@ async function submitPendingPurchases() {
     toast(done ? `已送出 ${done} 筆，其餘失敗：${e.message}` : e.message);
   }
 }
+function openPendingBatchEdit() {
+  const docs = [...pendingPurchaseSelection]
+    .map(id => data('purchases').find(d => d.id === id && purchaseStatus(d) === '未進貨'))
+    .filter(Boolean);
+  if (!docs.length) { toast('請先勾選未進貨單'); return; }
+  const rows = docs.flatMap(d => (d.items || []).map((i, idx) => {
+    const part = data('parts').find(p => p.id === i.partId) || null;
+    const img = (part && part.image) || i.image || '';
+    return `<tr data-batch-doc="${esc(d.id)}" data-batch-idx="${idx}">
+      <td>${img ? thumb(img, 'sm') : '<small class="hint">無圖</small>'} <b>${esc(part ? part.name : (i.name || ''))}</b></td>
+      <td><input type="number" min="0" step="any" data-batch-qty value="${esc(i.quantity ?? '')}" aria-label="進貨數量"></td>
+      <td><input type="number" min="0" step="any" data-batch-price value="${esc(i.price ?? '')}" aria-label="進貨單價"></td>
+    </tr>`;
+  })).join('');
+  openModal(`<h3>批次修改未進貨單（${docs.length} 筆）</h3>
+    <small class="hint">手動修改進貨數量與進貨單價，儲存後更新明細與總金額，不會入庫。</small>
+    <div class="table-wrap"><table><thead><tr><th>零件名稱</th><th>進貨數量</th><th>進貨單價</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>
+    ${modalFoot('儲存批次修改', 'savePendingBatchEdit()')}`);
+}
+async function savePendingBatchEdit() {
+  const byDoc = new Map();
+  let invalid = '';
+  document.querySelectorAll('[data-batch-doc]').forEach(row => {
+    const quantity = Number(row.querySelector('[data-batch-qty]').value);
+    const price = Number(row.querySelector('[data-batch-price]').value);
+    if (!(quantity > 0)) invalid = '進貨數量必須大於 0';
+    else if (!(price >= 0)) invalid = '進貨單價不可小於 0';
+    const id = row.dataset.batchDoc;
+    if (!byDoc.has(id)) byDoc.set(id, []);
+    byDoc.get(id)[Number(row.dataset.batchIdx)] = { quantity, price };
+  });
+  if (invalid) { modalError(new Error(invalid)); return; }
+  const updates = [...byDoc.entries()].map(([id, items]) => ({ id, items }));
+  await submitModal(() => api('/api/purchases/batch-edit', 'PUT', { updates }),
+    `已批次修改 ${updates.length} 筆未進貨單，尚未入庫`);
+}
 function setPurchasesTab(tab) {
   purchasesTab = tab === 'received' ? 'received' : 'pending';
   purchasePage = 1; renderTab();
@@ -2243,6 +2280,7 @@ function viewPurchases() {
         onclick="setPurchasesTab('received')">已進貨管理（${receivedCount}）</button>
       ${purchasesTab !== 'received' && isAdmin()
         ? `<button class="btn" onclick="submitPendingPurchases()" ${selectedCount ? '' : 'disabled'}>送出進貨${selectedCount ? `（${selectedCount}）` : ''}</button>
+          <button class="btn secondary" onclick="openPendingBatchEdit()" ${selectedCount ? '' : 'disabled'}>批次修改</button>
           <small class="hint" style="align-self:center">已勾選 ${selectedCount} 筆</small>` : ''}
     </div>` +
     (list.length ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName', purchasesTab !== 'received') + pagination
