@@ -126,7 +126,8 @@ th{background:#f0f4f8;color:#40536a}
 .repair-part-filters .repair-part-search{flex:1 1 100%;min-width:0}
 .repair-part-filters select{flex:1 1 calc(50% - 4px);min-width:0}
 /* 未進貨管理零件清單：勾選加入未進貨，表格可橫向捲動 */
-.table-wrap table.pending-parts-table{min-width:1180px}
+.pending-part-filters select{flex:1 1 calc(33.333% - 6px)}
+.table-wrap table.pending-parts-table{min-width:820px}
 .pending-part-check{width:18px;height:18px;cursor:pointer}
 .pending-part-input{width:96px;min-width:84px}
 .pending-parts-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:14px;font-size:14px;color:#40536a}

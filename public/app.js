@@ -27,6 +27,7 @@ let pendingPartPage = 1;           // 未進貨管理零件清單目前頁碼
 let pendingPartSearch = '';        // 未進貨管理零件清單搜尋（名稱／分類／廠牌）
 let pendingPartMainCategory = '';  // 未進貨管理零件清單主分類篩選
 let pendingPartSubCategory = '';   // 未進貨管理零件清單子分類篩選
+let pendingPartStockFilter = '1';  // 未進貨管理零件清單庫存量篩選：'' 全部／'0'／'1'（預設）／'2+' 2 以上
 let pendingPartSelection = {};     // 勾選加入未進貨：partId -> {checked, quantity, price}（跨頁／篩選保留）
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
 let ipManagementTab = 'logs';     // IP管理分頁：logs 登入紀錄（預設）／counts IP登入次數／stats IP流量統計／blocked IP封鎖清單
@@ -2183,11 +2184,19 @@ function purchasePaginationHtml(totalPages, totalCount) {
   </nav>`;
 }
 /* 未進貨管理上方零件清單：顯示全部零件，可勾選後批次加入未進貨。
- * 搜尋（名稱／分類／廠牌）與主／子分類同時篩選，每頁 10 筆數字分頁；
- * 勾選與進貨數量／單價跨頁、跨篩選保留。 */
+ * 搜尋（名稱／分類／廠牌）、主／子分類與庫存量（預設庫存量 1）同時篩選，
+ * 每頁 10 筆數字分頁；勾選與進貨數量／單價跨頁、跨篩選保留。
+ * 清單不顯示零件分類／子分類／零件名稱／零件單價欄（資料保留，搜尋仍可比對）。 */
+function pendingPartStockMatches(part) {
+  if (!pendingPartStockFilter) return true;
+  const qty = Number(part.quantity) || 0;
+  if (pendingPartStockFilter === '2+') return qty >= 2;
+  return qty === Number(pendingPartStockFilter);
+}
 function filteredPendingParts() {
   return data('parts').filter(p =>
-    repairPartMatches(p, pendingPartSearch, pendingPartMainCategory, pendingPartSubCategory));
+    repairPartMatches(p, pendingPartSearch, pendingPartMainCategory, pendingPartSubCategory) &&
+    pendingPartStockMatches(p));
 }
 function pendingPartTotalPages() {
   return Math.max(1, Math.ceil(filteredPendingParts().length / PENDING_PART_PAGE_SIZE));
@@ -2269,19 +2278,14 @@ function pendingPartsPickerHtml() {
     const entry = pendingPartEntry(part);
     const brand = partBrandInfo(part);
     const supplier = partSupplierInfo(part);
-    const { main, child, legacy } = partCategorySelection(part);
     return `<tr>
       <td><input type="checkbox" class="pending-part-check" aria-label="勾選 ${esc(part.name)}"
         ${entry.checked ? 'checked' : ''}
         onchange="togglePendingPartSelection('${part.id}', this.checked)"></td>
       <td>${thumb(part.image)}</td>
-      <td>${esc(main ? main.name : legacy)}</td>
-      <td>${esc(child ? child.name : '')}</td>
       <td>${brand ? thumb(brand.image, 'brand-icon') : ''}</td>
       <td>${brand ? esc(brand.name) : ''}</td>
-      <td><b>${esc(part.name)}</b></td>
       <td>${supplier ? esc(supplier.company) : ''}</td>
-      <td>${money(part.price)}</td>
       <td>${part.quantity ?? 0}</td>
       <td><input type="number" class="pending-part-input" min="0" step="any"
         aria-label="${esc(part.name)} 進貨數量" value="${esc(entry.quantity)}"
@@ -2295,7 +2299,7 @@ function pendingPartsPickerHtml() {
   return `<div class="section">
     <div class="section-head"><h3>零件清單</h3>
       <small class="hint">勾選零件、填進貨數量與進貨單價後，按「加入未進貨」批次建立未進貨單（尚未入庫）。</small></div>
-    <div class="repair-part-filters">
+    <div class="repair-part-filters pending-part-filters">
       <input id="pending-part-search" class="repair-part-search" type="search"
         placeholder="搜尋零件名稱／分類／廠牌…" aria-label="搜尋零件名稱、分類或廠牌"
         value="${esc(pendingPartSearch)}"
@@ -2310,12 +2314,19 @@ function pendingPartsPickerHtml() {
         <option value="" ${!pendingPartSubCategory ? 'selected' : ''}>全部子分類</option>
         ${subs.map(({ cat: c, depth }) => `<option value="${c.id}" ${pendingPartSubCategory === c.id ? 'selected' : ''}>${esc(categoryIndentLabel(c.name, depth - 1))}</option>`).join('')}
       </select>
+      <select title="庫存量" aria-label="庫存量篩選"
+        onchange="pendingPartStockFilter=this.value;pendingPartPage=1;renderTab()">
+        <option value="" ${pendingPartStockFilter === '' ? 'selected' : ''}>全部庫存量</option>
+        <option value="0" ${pendingPartStockFilter === '0' ? 'selected' : ''}>庫存量 0</option>
+        <option value="1" ${pendingPartStockFilter === '1' ? 'selected' : ''}>庫存量 1</option>
+        <option value="2+" ${pendingPartStockFilter === '2+' ? 'selected' : ''}>庫存量 2 以上</option>
+      </select>
     </div>
     ${!data('parts').length ? '<div class="empty">尚無零件</div>'
       : list.length ? `<div class="table-wrap"><table class="pending-parts-table"><thead><tr>
-        <th>勾選</th><th>零件圖示</th><th>零件分類</th><th>子分類</th>
-        <th>廠牌圖示</th><th>廠牌名稱</th><th>零件名稱</th><th>供應商名稱</th>
-        <th>零件單價</th><th>庫存數量</th><th>進貨數量</th><th>進貨單價</th>
+        <th>勾選</th><th>零件圖示</th>
+        <th>廠牌圖示</th><th>廠牌名稱</th><th>供應商名稱</th>
+        <th>庫存數量</th><th>進貨數量</th><th>進貨單價</th>
         </tr></thead><tbody>${rows}</tbody></table></div>
         ${pendingPartPaginationHtml(totalPages, list.length)}`
       : '<div class="empty">查無符合的零件</div>'}
