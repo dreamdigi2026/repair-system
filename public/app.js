@@ -20,7 +20,7 @@ let brandPage = 1;                // 廠牌管理目前頁碼
 const PART_PAGE_SIZE = 10;        // 零件分類篩選清單每頁顯示筆數
 let partPage = 1;                 // 零件分類篩選目前頁碼
 const PURCHASE_PAGE_SIZE = 10;    // 進貨單清單每頁顯示筆數
-const SAFE_STOCK_NORMAL = 2;      // 安全庫存正常值（缺貨管理顯示；庫存低於此值列入自動缺貨）
+const SAFE_STOCK_NORMAL = 2;      // 安全庫存正常值（缺貨管理顯示）
 let purchasePage = 1;             // 進貨目前頁碼
 let purchasesTab = 'pending';     // 進貨分頁：pending 未進貨管理（預設）／received 已進貨管理／shortage 缺貨管理
 const pendingPurchaseSelection = new Set(); // 未進貨勾選（跨頁保留）
@@ -2257,24 +2257,9 @@ function filteredPurchases() {
     return data('purchases').filter(d => purchaseStatus(d) === '已進貨').filter(matchSearch);
   return data('purchases').filter(visiblePendingPurchase).filter(matchSearch);
 }
-/* 缺貨管理：自動列出庫存低於 2（0 或 1，未設定視為 0）的零件，庫存 >= 2 自動不顯示 */
-function shortageParts() {
-  return data('parts').filter(part => (Number(part.quantity) || 0) < 2);
-}
-function filteredShortageParts() {
-  const keyword = searchText.trim().toLowerCase();
-  return shortageParts().filter(part => {
-    if (!keyword) return true;
-    const supplier = partSupplierInfo(part);
-    const brand = partBrandInfo(part);
-    return [part.name, part.category, part.brand,
-      supplier ? supplier.company : '', brand ? brand.name : '']
-      .some(v => String(v || '').toLowerCase().includes(keyword));
-  }).sort((a, b) => (Number(a.quantity) || 0) - (Number(b.quantity) || 0));
-}
 function purchaseTabListLength() {
   return purchasesTab === 'shortage'
-    ? filteredShortageParts().length : filteredPurchases().length;
+    ? filteredManualShortagePurchases().length : filteredPurchases().length;
 }
 function purchaseTotalPages() {
   return Math.max(1, Math.ceil(purchaseTabListLength() / PURCHASE_PAGE_SIZE));
@@ -2329,29 +2314,10 @@ function manualShortageTableHtml(docs) {
     <th>供應商名稱</th><th>零件單價</th><th>庫存數量</th><th>安全庫存正常值</th><th>進貨數量</th><th>進貨單價</th><th>操作</th></tr></thead>
     <tbody>${rows}</tbody></table></div></div>`;
 }
-function shortageTableHtml(pagedParts) {
-  return `<div class="section"><h3>自動缺貨零件（庫存低於 ${SAFE_STOCK_NORMAL}）</h3>
-    <small class="hint">安全庫存正常值：${SAFE_STOCK_NORMAL}，庫存低於正常值列入缺貨管理</small>
-    <div class="table-wrap"><table><thead><tr><th>預覽圖</th><th>零件名稱</th>
-    <th>供應商名稱</th><th>零件單價</th><th>庫存數量</th><th>安全庫存正常值</th><th>庫存警示</th></tr></thead>
-    <tbody>${pagedParts.map(part => {
-      const supplier = partSupplierInfo(part);
-      const quantity = Number(part.quantity) || 0;
-      return `<tr>
-        <td>${part.image ? thumb(part.image) : '無圖'}</td>
-        <td><b>${esc(part.name)}</b></td>
-        <td>${supplier ? esc(supplier.company) : ''}</td>
-        <td>${money(part.price)}</td>
-        <td>${quantity}</td>
-        <td>${SAFE_STOCK_NORMAL}</td>
-        <td>${stockWarningHtml(part)}</td></tr>`;
-    }).join('')}
-    </tbody></table></div></div>`;
-}
 function viewPurchases() {
   const isShortage = purchasesTab === 'shortage';
   const manualShortage = isShortage ? filteredManualShortagePurchases() : [];
-  const list = isShortage ? filteredShortageParts() : filteredPurchases();
+  const list = isShortage ? manualShortage : filteredPurchases();
   const totalPages = purchaseTotalPages();
   clampPurchasePage();
   const pagedPurchases = list.slice(
@@ -2366,7 +2332,7 @@ function viewPurchases() {
   const selectedCount = pendingPurchaseSelection.size;
   const pendingCount = data('purchases').filter(visiblePendingPurchase).length;
   const receivedCount = data('purchases').filter(d => purchaseStatus(d) === '已進貨').length;
-  const shortageCount = shortageParts().length + manualShortagePurchases().length;
+  const shortageCount = manualShortagePurchases().length;
   return toolbar('進貨', '') +
     `<div class="segmented" role="group" aria-label="進貨管理分頁">
       <button class="${purchasesTab === 'pending' ? 'active' : ''}" aria-pressed="${purchasesTab === 'pending'}"
@@ -2381,9 +2347,8 @@ function viewPurchases() {
           <small class="hint" style="align-self:center">已勾選 ${selectedCount} 筆</small>` : ''}
     </div>` +
     (isShortage
-      ? ((manualShortage.length ? manualShortageTableHtml(manualShortage) : '') +
-        (list.length ? shortageTableHtml(pagedPurchases) + pagination
-          : (manualShortage.length ? '' : `<div class="empty">目前無缺貨零件（安全庫存正常值 ${SAFE_STOCK_NORMAL}，庫存低於正常值列入），也無手動移入的未進貨單</div>`)))
+      ? (list.length ? manualShortageTableHtml(pagedPurchases) + pagination
+          : `<div class="empty">目前無手動移入的未進貨單（安全庫存正常值 ${SAFE_STOCK_NORMAL}）</div>`)
       : (list.length
         ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName', purchasesTab !== 'received') + pagination
         : `<div class="empty">尚無${purchasesTab === 'received' ? '已進貨' : '未進貨'}單</div>`));
