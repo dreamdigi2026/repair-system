@@ -2129,7 +2129,6 @@ function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
       <td>${money((Number(i.price) || 0) * (Number(i.quantity) || 0))}</td>
       ${idx === 0 ? `<td rowspan="${items.length}">${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openPurchaseForm('${d.id}')">編輯</button>
-        <button class="btn small" onclick="markPurchaseReceived('${d.id}')">標記已進貨</button>
         <button class="btn danger small" onclick="deleteDoc('purchases','${d.id}','確定刪除此未進貨單？不影響庫存。')">刪除</button></div>` : ''}</td>` : ''}
     </tr>`;
       });
@@ -2149,18 +2148,10 @@ function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
     ${showMeta && isPurchase ? `<td><span class="badge">${purchaseStatus(d)}</span></td>` : ''}
     ${showMeta ? `<td>${money(d.total)}</td>` : ''}
     <td>${isAdmin() ? `<div class="actions">${isPurchase && purchaseStatus(d) === '未進貨'
-      ? `<button class="btn secondary small" onclick="openPurchaseForm('${d.id}')">編輯</button>
-      <button class="btn small" onclick="markPurchaseReceived('${d.id}')">標記已進貨</button>` : ''}
+      ? `<button class="btn secondary small" onclick="openPurchaseForm('${d.id}')">編輯</button>` : ''}
       <button class="btn danger small"
       onclick="deleteDoc('${seg}','${d.id}','${isPurchase && purchaseStatus(d) === '未進貨' ? '確定刪除此未進貨單？不影響庫存。' : '確定刪除？庫存會還原。'}')">刪除</button></div>` : ''}</td></tr>`).join('')}
     </tbody></table>`;
-}
-async function markPurchaseReceived(id) {
-  if (!confirm('確定標記已進貨？零件將入庫並更新成本。')) return;
-  try {
-    applyState(await api('/api/purchases/' + id, 'PUT', { status: '已進貨' }));
-    purchasesTab = 'received'; purchasePage = 1; renderApp(); toast('已標記已進貨，零件已入庫');
-  } catch (e) { toast(e.message); }
 }
 function togglePendingPurchase(id, checked) {
   if (checked) pendingPurchaseSelection.add(id);
@@ -2279,7 +2270,7 @@ function openPurchaseForm(id = '') {
         ${doc ? '' : '<option value="已進貨">已進貨（入庫並更新成本）</option>'}</select></div>
     </div>
     ${!data('suppliers').length ? '<small class="hint">尚無供應商，可先到「供應商」分頁新增。</small>' : ''}
-    <small class="hint">明細零件依供應商篩選；未選供應商顯示全部零件。${doc ? '編輯儲存不會入庫，標記已進貨後才入庫。' : ''}</small>
+    <small class="hint">明細零件依供應商篩選；未選供應商顯示全部零件。${doc ? '編輯儲存不會入庫，勾選送出進貨後才入庫。' : ''}</small>
     <label>進貨明細</label>
     <div id="item-rows">${rows}</div>
     <label>備註</label><input id="pu-note" value="${doc ? esc(doc.note || '') : ''}">
