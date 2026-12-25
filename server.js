@@ -82,6 +82,8 @@ function migratePurchases(){
     const st=normalizePurchaseStatus(d.status);
     if(d.status!==st){d.status=st;changed=true;}
     if(st==='已進貨'&&!d.receivedAt){d.receivedAt=d.createdAt||d.date||now();changed=true;}
+    const shortage=st==='未進貨'&&d.shortage===true;
+    if(d.shortage!==shortage){d.shortage=shortage;changed=true;}
   });
   return changed;
 }
@@ -103,7 +105,7 @@ function receivePurchase(doc,norm){
   // 已進貨才入庫並更新成本（零件單價=進貨單價）
   if(norm){applyItemImages(norm);norm.forEach(n=>{n.part.price=n.price;moveStock(n.part,n.quantity,'進貨入庫',doc.id);});}
   else{(doc.items||[]).forEach(i=>{const part=state.parts.find(x=>x.id===i.partId);if(part){part.price=num(i.price);moveStock(part,num(i.quantity),'進貨入庫',doc.id);}});}
-  doc.status='已進貨';doc.receivedAt=now();
+  doc.status='已進貨';doc.receivedAt=now();doc.shortage=false;
 }
 
 /* 零件分類：分類ID 為純數字、從 0 開始依建立順序排列（0、1、2…），
@@ -1826,7 +1828,7 @@ async function handleApi(req, res, url) {
           note: '新增零件自動建立',
           items: snapshotItems(norm),
           total: norm.reduce((a, n) => a + n.price * n.quantity, 0),
-          createdAt: now(), status: '未進貨', receivedAt: ''
+          createdAt: now(), status: '未進貨', receivedAt: '', shortage: false
         };
         state.purchases.unshift(autoPurchase);
       }
@@ -1892,7 +1894,7 @@ async function handleApi(req, res, url) {
         date: str(body.date) || now().slice(0, 10), note: str(body.note),
         items: snapshotItems(norm),
         total: norm.reduce((a, n) => a + n.price * n.quantity, 0), createdAt: now(),
-        status: body.status === '已進貨' ? '已進貨' : '未進貨', receivedAt: ''
+        status: body.status === '已進貨' ? '已進貨' : '未進貨', receivedAt: '', shortage: false
       };
       if (doc.status === '已進貨') receivePurchase(doc, norm);
       state.purchases.unshift(doc);
@@ -1911,6 +1913,7 @@ async function handleApi(req, res, url) {
         const doc = state.purchases.find(x => x.id === docId);
         if (!doc) bad('找不到進貨單');
         if (normalizePurchaseStatus(doc.status) !== '未進貨') bad('已進貨單不可批次修改');
+        if (doc.shortage) bad('缺貨管理中的單不可批次修改，請先移回未進貨管理');
         const items = entry.items;
         if (!Array.isArray(items) || items.length !== (doc.items || []).length) {
           bad('批次修改明細筆數不相符');
@@ -1937,11 +1940,20 @@ async function handleApi(req, res, url) {
     if (method === 'PUT' && id) {
       const doc = state.purchases.find(x => x.id === id);
       if (!doc) throw new HttpError(404, '找不到進貨單');
+      // 缺貨管理標記／移回：僅未進貨單可標記，持久保存 shortage
+      if ('shortage' in body && !['supplierId', 'items', 'date', 'note', 'status'].some(k => k in body)) {
+        if (typeof body.shortage !== 'boolean') bad('缺貨標記不正確');
+        if (normalizePurchaseStatus(doc.status) !== '未進貨') bad('已進貨單不可移至缺貨管理');
+        doc.shortage = body.shortage;
+        await save();
+        return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
+      }
       // 編輯未進貨單：帶供應商／明細／日期／備註時更新內容，儲存不入庫；
       // 已進貨單不可編輯（避免庫存與成本不一致）
       const isEdit = ['supplierId', 'items', 'date', 'note'].some(k => k in body);
       if (isEdit) {
         if (normalizePurchaseStatus(doc.status) === '已進貨') bad('已進貨單不可編輯');
+        if (doc.shortage) bad('缺貨管理中的單不可編輯，請先移回未進貨管理');
         if (body.status === '已進貨') bad('編輯未進貨單不會入庫，請先儲存再標記已進貨');
         const supplierId = 'supplierId' in body ? str(body.supplierId) : str(doc.supplierId);
         const supplier = supplierId ? state.suppliers.find(s => s.id === supplierId) : null;
@@ -1962,6 +1974,7 @@ async function handleApi(req, res, url) {
         return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
       }
       if (body.status === '已進貨') {
+        if (doc.shortage) bad('缺貨管理中的單不可送出進貨，請先移回未進貨管理');
         if (normalizePurchaseStatus(doc.status) !== '已進貨') receivePurchase(doc);
       } else if (body.status === '未進貨') {
         if (normalizePurchaseStatus(doc.status) === '已進貨') bad('已進貨單不可改回未進貨');
