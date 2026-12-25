@@ -1019,7 +1019,7 @@ function itemRowHtml(priceLabel, isPurchase = false, isRepair = false, preset = 
       : data('parts').map(p =>
           `<option value="${p.id}">${esc(p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）</option>`
         ).join('');
-  return `<div class="item-row" id="item-row-${n}"${isPurchase ? ' data-purchase="1"' : ''}${isRepair ? ' data-repair="1"' : ''}>
+  return `<div class="item-row" id="item-row-${n}"${isPurchase ? ' data-purchase="1"' : ''}${isRepair ? ' data-repair="1"' : ''}${preset && preset.showPreview ? ' data-preview="1"' : ''}>
     <div class="grid">
       <div><label>從零件庫存選零件</label>
         ${isRepair ? `<div class="repair-part-filters">
@@ -1033,8 +1033,8 @@ function itemRowHtml(priceLabel, isPurchase = false, isRepair = false, preset = 
         </div>` : ''}
         <select id="item-part-${n}" onchange="onItemPartChange(${n})">
           <option value="">請選擇零件</option>${options}</select></div>
-      <div><label>數量</label><input id="item-qty-${n}" type="number" min="1" value="${preset ? esc(preset.quantity) : 1}" oninput="updateRepairTotal()"></div>
-      <div><label>${priceLabel}</label><input id="item-price-${n}" type="number" min="0" value="${preset ? esc(preset.price) : ''}" oninput="updateRepairTotal()"></div>
+      <div><label>數量</label><input id="item-qty-${n}" type="number" min="1" value="${preset && preset.quantity != null ? esc(preset.quantity) : 1}" oninput="updateRepairTotal()"></div>
+      <div><label>${priceLabel}</label><input id="item-price-${n}" type="number" min="0" value="${preset && preset.price != null ? esc(preset.price) : ''}" oninput="updateRepairTotal()"></div>
       ${(isPurchase && !(preset && preset.allowRemove)) ? '' : `<button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>`}
     </div>
     <div class="part-info" id="item-info-${n}"></div>
@@ -1057,8 +1057,9 @@ function onItemPartChange(n) {
   if (supplier) segments.push(`供應商：${purchaseIdLabel(supplier.companyId, supplier.company)}`);
   if (!isPurchase || Number(p.quantity) > 0) segments.push(`庫存數量：${p.quantity}`);
   if (!isPurchase || Number(p.price) > 0) segments.push(`庫存金額：${money(p.price)}`);
-  // 維修工單選零件後顯示零件預覽圖（縮圖可點放大，無圖顯示預設「無圖」），不恢復圖片上傳
-  const preview = isRepair
+  // 維修工單與編輯未進貨單選零件後顯示零件預覽圖（縮圖可點放大，無圖顯示預設「無圖」），不恢復圖片上傳
+  const showPreview = isRepair || !!(row && row.dataset && row.dataset.preview);
+  const preview = showPreview
     ? (p.image ? thumb(p.image, 'repair-part-preview') : '<span class="thumb repair-part-preview empty">無圖</span>')
     : isPurchase ? '' : thumb(p.image);
   info.innerHTML = `${preview}<span>${segments.join('　')}</span>`;
@@ -2196,7 +2197,8 @@ function openPurchaseForm(id = '') {
     `<option value="${s.id}"${doc && doc.supplierId === s.id ? ' selected' : ''}>${purchaseIdLabel(s.companyId, s.company)}</option>`).join('');
   const items = doc && (doc.items || []).length ? doc.items : [null];
   const rows = items.map(i => itemRowHtml('進貨單價', true, false,
-    i ? { partId: i.partId, quantity: i.quantity, price: i.price, allowRemove: items.length > 1 } : null)).join('');
+    i ? { partId: i.partId, quantity: i.quantity, price: i.price, allowRemove: items.length > 1, showPreview: !!doc }
+      : (doc ? { showPreview: true } : null))).join('');
   openModal(`<h3>${doc ? '編輯未進貨單' : '新增進貨單'}</h3>
     <div class="grid2">
       <div><label>供應商</label><select id="pu-supplier" onchange="refreshPurchasePartOptions()"><option value="">未指定</option>${suppliers}</select></div>
