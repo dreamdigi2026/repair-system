@@ -22,6 +22,7 @@ let partPage = 1;                 // 零件分類篩選目前頁碼
 const PURCHASE_PAGE_SIZE = 10;    // 進貨單清單每頁顯示筆數
 let purchasePage = 1;             // 進貨目前頁碼
 let purchasesTab = 'pending';     // 進貨分頁：pending 未進貨管理（預設）／received 已進貨管理
+let selectedPendingPurchaseIds = new Set(); // 未進貨管理勾選（跨頁保留）
 const SALE_PAGE_SIZE = 10;        // 銷貨單清單每頁顯示筆數
 let salePage = 1;                 // 銷貨目前頁碼
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
@@ -2105,24 +2106,19 @@ async function savePart(id) {
 function purchaseStatus(d) { return d && d.status === '未進貨' ? '未進貨' : '已進貨'; }
 function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
   const isPurchase = seg === 'purchases';
-  // 未進貨管理清單完整欄位；已進貨管理與銷貨維持原欄位
+  // 未進貨管理：第一欄勾選，零件名稱旁預覽圖，其餘簡化欄位
   if (isPurchase && pendingOnly) {
+    const allPageSelected = list.length > 0 && list.every(d => selectedPendingPurchaseIds.has(d.id));
     const rows = list.flatMap(d => {
       const items = (d.items || []).length ? d.items : [{}];
       return items.map((i, idx) => {
         const part = data('parts').find(p => p.id === i.partId) || null;
-        const brand = part ? partBrandInfo(part) : null;
         const supplier = part ? partSupplierInfo(part) : null;
-        const sel = part ? partCategorySelection(part) : null;
         const img = (part && part.image) || i.image || '';
-        const brandImg = (brand && brand.image) || i.brandImage || '';
+        const preview = img ? thumb(img) : '<span class="thumb empty">無圖</span>';
         return `<tr>
-      <td>${thumb(img)}</td>
-      <td>${esc(sel ? (sel.main ? sel.main.name : sel.legacy) : (i.mainCategory || i.category || ''))}</td>
-      <td>${esc(sel && sel.child ? sel.child.name : (i.childCategory || ''))}</td>
-      <td>${thumb(brandImg, 'brand-icon')}</td>
-      <td>${esc(brand ? brand.name : (i.brand || ''))}</td>
-      <td><b>${esc(part ? part.name : (i.name || ''))}</b></td>
+      ${idx === 0 ? `<td rowspan="${items.length}"><input type="checkbox" class="pending-purchase-check" aria-label="選取未進貨單" ${selectedPendingPurchaseIds.has(d.id) ? 'checked' : ''} onchange="togglePendingPurchase('${d.id}', this.checked)"></td>` : ''}
+      <td><div class="part-name-cell">${preview}<b>${esc(part ? part.name : (i.name || ''))}</b></div></td>
       <td>${esc(supplier ? supplier.company : (d.supplierName || ''))}</td>
       <td>${money(part ? part.price : i.price)}</td>
       <td>${i.quantity ?? ''}</td>
@@ -2130,13 +2126,12 @@ function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
       <td>${money((Number(i.price) || 0) * (Number(i.quantity) || 0))}</td>
       ${idx === 0 ? `<td rowspan="${items.length}">${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openPurchaseForm('${d.id}')">編輯</button>
-        <button class="btn small" onclick="markPurchaseReceived('${d.id}')">標記已進貨</button>
         <button class="btn danger small" onclick="deleteDoc('purchases','${d.id}','確定刪除此未進貨單？不影響庫存。')">刪除</button></div>` : ''}</td>` : ''}
     </tr>`;
       });
     }).join('');
     return `<div class="table-wrap"><table><thead><tr>
-      <th>零件圖示</th><th>零件分類</th><th>子分類</th><th>廠牌圖示</th><th>廠牌名稱</th>
+      <th><label class="select-all-label"><input type="checkbox" aria-label="全部選取目前頁未進貨單" ${allPageSelected ? 'checked' : ''} onchange="toggleSelectAllPendingPurchases(this.checked)">全部選取</label></th>
       <th>零件名稱</th><th>供應商名稱</th><th>零件單價</th>
       <th>進貨數量</th><th>進貨單價</th><th>小計</th><th>操作</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
@@ -2155,13 +2150,89 @@ function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
       onclick="deleteDoc('${seg}','${d.id}','${isPurchase && purchaseStatus(d) === '未進貨' ? '確定刪除此未進貨單？不影響庫存。' : '確定刪除？庫存會還原。'}')">刪除</button></div>` : ''}</td></tr>`).join('')}
     </tbody></table>`;
 }
-async function markPurchaseReceived(id) {
-  if (!confirm('確定標記已進貨？零件將入庫並更新成本。')) return;
+function pruneSelectedPendingPurchases() {
+  const pendingIds = new Set(data('purchases')
+    .filter(d => purchaseStatus(d) === '未進貨').map(d => d.id));
+  selectedPendingPurchaseIds = new Set(
+    [...selectedPendingPurchaseIds].filter(id => pendingIds.has(id)));
+  return selectedPendingPurchaseIds;
+}
+function togglePendingPurchase(id, checked) {
+  if (checked) selectedPendingPurchaseIds.add(id);
+  else selectedPendingPurchaseIds.delete(id);
+  renderTab();
+}
+function toggleSelectAllPendingPurchases(checked) {
+  const list = filteredPurchases();
+  clampPurchasePage();
+  list.slice((purchasePage - 1) * PURCHASE_PAGE_SIZE, purchasePage * PURCHASE_PAGE_SIZE)
+    .forEach(d => checked
+      ? selectedPendingPurchaseIds.add(d.id)
+      : selectedPendingPurchaseIds.delete(d.id));
+  renderTab();
+}
+async function sendSelectedPurchases() {
+  const ids = [...pruneSelectedPendingPurchases()];
+  if (!ids.length) return;
+  if (!confirm(`確定送出進貨 ${ids.length} 筆？零件將入庫並更新成本。`)) return;
+  let done = 0;
   try {
-    applyState(await api('/api/purchases/' + id, 'PUT', { status: '已進貨' }));
+    for (const id of ids) {
+      applyState(await api('/api/purchases/' + id, 'PUT', { status: '已進貨' }));
+      selectedPendingPurchaseIds.delete(id);
+      done++;
+    }
     purchasesTab = 'received'; purchasePage = 1; renderApp();
-    toast('已標記已進貨，零件已入庫');
-  } catch (e) { toast(e.message); }
+    toast(`已送出進貨 ${done} 筆，零件已入庫`);
+  } catch (e) {
+    pruneSelectedPendingPurchases();
+    if (done) { purchasesTab = 'received'; purchasePage = 1; }
+    renderApp();
+    toast(done ? `已成功送出 ${done} 筆，其餘失敗：${e.message}` : e.message);
+  }
+}
+function openBatchEditPurchases() {
+  const ids = pruneSelectedPendingPurchases();
+  const docs = data('purchases').filter(d => ids.has(d.id));
+  if (!docs.length) return;
+  const rows = docs.flatMap(d => (d.items || []).map((i, idx) => {
+    const part = data('parts').find(p => p.id === i.partId) || null;
+    const img = (part && part.image) || i.image || '';
+    const preview = img ? thumb(img) : '<span class="thumb empty">無圖</span>';
+    return `<div class="item-row batch-edit-row" data-purchase-id="${d.id}" data-item-index="${idx}">
+      <div class="part-name-cell">${preview}<b>${esc(part ? part.name : (i.name || ''))}</b></div>
+      <div class="grid2">
+        <div><label>進貨數量</label><input class="batch-qty" type="number" min="1" step="any" value="${esc(i.quantity ?? '')}"></div>
+        <div><label>進貨單價</label><input class="batch-price" type="number" min="0" step="any" value="${esc(i.price ?? '')}"></div>
+      </div>
+    </div>`;
+  })).join('');
+  openModal(`<h3>批次修改未進貨單（${docs.length} 筆）</h3>
+    <small class="hint">修改進貨數量與進貨單價，儲存不會入庫。</small>
+    ${rows}
+    ${modalFoot('儲存變更', 'saveBatchEditPurchases()')}`);
+}
+async function saveBatchEditPurchases() {
+  const grouped = new Map();
+  let invalid = '';
+  document.querySelectorAll('.batch-edit-row').forEach(row => {
+    const quantity = Number(row.querySelector('.batch-qty').value);
+    const price = Number(row.querySelector('.batch-price').value);
+    if (!Number.isFinite(quantity) || quantity <= 0) invalid = '進貨數量必須大於 0';
+    if (!Number.isFinite(price) || price < 0) invalid = '進貨單價不可小於 0';
+    const id = row.dataset.purchaseId;
+    if (!grouped.has(id)) grouped.set(id, []);
+    grouped.get(id).push({ index: Number(row.dataset.itemIndex), quantity, price });
+  });
+  if (invalid) { modalError(new Error(invalid)); return; }
+  const purchases = [...grouped.entries()].map(([id, items]) => ({
+    id,
+    items: items.sort((a, b) => a.index - b.index)
+      .map(({ quantity, price }) => ({ quantity, price }))
+  }));
+  await submitModal(
+    () => api('/api/purchases/batch-edit', 'PUT', { purchases }),
+    '批次修改已儲存，尚未入庫');
 }
 function setPurchasesTab(tab) {
   purchasesTab = tab === 'received' ? 'received' : 'pending';
@@ -2211,12 +2282,15 @@ function viewPurchases() {
   const pagination = purchasePaginationHtml(totalPages, list.length);
   const pendingCount = data('purchases').filter(d => purchaseStatus(d) === '未進貨').length;
   const receivedCount = data('purchases').filter(d => purchaseStatus(d) === '已進貨').length;
-  return toolbar('進貨', `<button class="btn" onclick="openPurchaseForm()">新增進貨單</button>`) +
+  const selectedCount = pruneSelectedPendingPurchases().size;
+  return toolbar('進貨', '') +
     `<div class="segmented" role="group" aria-label="進貨管理分頁">
       <button class="${purchasesTab === 'pending' ? 'active' : ''}" aria-pressed="${purchasesTab === 'pending'}"
         onclick="setPurchasesTab('pending')">未進貨管理（${pendingCount}）</button>
       <button class="${purchasesTab === 'received' ? 'active' : ''}" aria-pressed="${purchasesTab === 'received'}"
         onclick="setPurchasesTab('received')">已進貨管理（${receivedCount}）</button>
+      ${purchasesTab === 'pending' && isAdmin() ? `<button class="btn" onclick="sendSelectedPurchases()" ${selectedCount ? '' : 'disabled'}>送出進貨（${selectedCount}）</button>
+      <button class="btn secondary" onclick="openBatchEditPurchases()" ${selectedCount ? '' : 'disabled'}>批次修改（${selectedCount}）</button>` : ''}
     </div>` +
     (list.length
       ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName', purchasesTab !== 'received') + pagination
@@ -2243,7 +2317,7 @@ function openPurchaseForm(id = '') {
         ${doc ? '' : '<option value="已進貨">已進貨（入庫並更新成本）</option>'}</select></div>
     </div>
     ${!data('suppliers').length ? '<small class="hint">尚無供應商，可先到「供應商」分頁新增。</small>' : ''}
-    <small class="hint">明細零件依供應商篩選；未選供應商顯示全部零件。${doc ? '編輯儲存不會入庫，標記已進貨後才入庫。' : ''}</small>
+    <small class="hint">明細零件依供應商篩選；未選供應商顯示全部零件。${doc ? '編輯儲存不會入庫，送出進貨後才入庫。' : ''}</small>
     <label>進貨明細</label>
     <div id="item-rows">${rows}</div>
     <label>備註</label><input id="pu-note" value="${doc ? esc(doc.note || '') : ''}">

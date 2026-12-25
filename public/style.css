@@ -156,3 +156,11 @@ small.hint{color:#7a8a99}
 .customer-picker .hint{display:block;margin-top:6px;line-height:1.5}
 
 /* 未進貨管理上方零件清單：進貨數量／單價輸入 */
+/* 未進貨管理勾選／送出進貨／批次修改 */
+.segmented button.btn{background:#1668c4;color:#fff}
+.segmented button.btn.secondary{background:#e7edf2;color:#1c2733}
+.segmented button.btn:disabled{opacity:.5;cursor:not-allowed}
+.part-name-cell{display:flex;align-items:center;gap:10px}
+.thumb.empty{display:inline-flex;align-items:center;justify-content:center;color:#7a8a99;font-size:12px;cursor:default;flex:none}
+.select-all-label{display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap}
+.select-all-label input,.pending-purchase-check{width:auto}
