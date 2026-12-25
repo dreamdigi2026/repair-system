@@ -1613,9 +1613,12 @@ function brandPaginationHtml(totalPages) {
     <button type="button" onclick="changeBrandPage(${brandPage + 1})" ${brandPage >= totalPages ? 'disabled' : ''}>下一頁</button>
   </nav>`;
 }
-/* 零件分類篩選清單：分類／供應商篩選與搜尋同時生效 */
+/* 零件分類篩選清單：分類／供應商篩選與搜尋同時生效；
+ * 排序從最新到最舊（依建立時間新到舊，無建立時間以建立順序反序） */
 function filteredParts() {
-  return data('parts').filter(part => {
+  return data('parts')
+    .map((part, index) => ({ part, index }))
+    .filter(({ part }) => {
     const cat = partCategoryInfo(part);
     const brand = partBrandInfo(part);
     const supplier = partSupplierInfo(part);
@@ -1648,7 +1651,17 @@ function filteredParts() {
       supplierName: supplier ? supplier.company : '',
       supplierCode: supplier ? supplier.companyId : ''
     });
-  });
+    })
+    .sort((a, b) => {
+      const timeA = Date.parse(a.part.createdAt || '');
+      const timeB = Date.parse(b.part.createdAt || '');
+      const hasA = Number.isFinite(timeA);
+      const hasB = Number.isFinite(timeB);
+      if (hasA && hasB && timeA !== timeB) return timeB - timeA;
+      if (hasA !== hasB) return hasA ? -1 : 1;
+      return b.index - a.index;
+    })
+    .map(({ part }) => part);
 }
 function partTotalPages() {
   return Math.max(1, Math.ceil(filteredParts().length / PART_PAGE_SIZE));
@@ -2060,6 +2073,8 @@ async function savePart(id) {
     () => api('/api/parts' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body),
     id ? '零件已儲存' : '零件已儲存，已自動建立未進貨單');
   if (saved) {
+    // 新增零件：零件清單最新在最前，回到第一頁
+    if (!id) partPage = 1;
     // 新增零件：伺服器已自動建立未進貨單，跳轉進貨「未進貨管理」顯示該筆
     if (!id && saved.autoPurchase) {
       searchText = '';
@@ -2079,7 +2094,8 @@ async function savePart(id) {
       searchText = ''; partCategoryFilter = ''; partSupplierFilter = '';
       idx = filteredParts().findIndex(part => part.id === saved.item.id);
     }
-    partPage = idx >= 0 ? Math.floor(idx / PART_PAGE_SIZE) + 1 : partPage;
+    partPage = !id ? 1
+      : (idx >= 0 ? Math.floor(idx / PART_PAGE_SIZE) + 1 : partPage);
     clampPartPage();
     renderTab();
   }
