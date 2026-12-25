@@ -1899,6 +1899,36 @@ async function handleApi(req, res, url) {
       await save();
       return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
     }
+    if (method === 'PUT' && id === 'batch-edit') {
+      // 批次修改未進貨單明細數量／單價：全部驗證通過才一次更新，不入庫
+      const updates = Array.isArray(body.updates) ? body.updates : null;
+      if (!updates || !updates.length) bad('請先勾選未進貨單');
+      const seen = new Set();
+      const plan = updates.map(u => {
+        const doc = state.purchases.find(x => x.id === str(u && u.id));
+        if (!doc) bad('找不到進貨單');
+        if (seen.has(doc.id)) bad('進貨單重複');
+        seen.add(doc.id);
+        if (normalizePurchaseStatus(doc.status) === '已進貨') bad('已進貨單不可批次修改');
+        const items = Array.isArray(u.items) ? u.items : null;
+        if (!items || items.length !== (doc.items || []).length) bad('進貨明細筆數不正確');
+        const next = doc.items.map((item, idx) => {
+          const quantity = num(items[idx] && items[idx].quantity);
+          const price = num(items[idx] && items[idx].price);
+          if (!(quantity > 0)) bad('進貨數量必須大於 0');
+          if (!(price >= 0)) bad('進貨單價不可小於 0');
+          return { ...item, quantity, price };
+        });
+        return { doc, items: next };
+      });
+      plan.forEach(({ doc, items }) => {
+        doc.items = items;
+        doc.total = items.reduce((a, i) => a + num(i.price) * num(i.quantity), 0);
+        doc.status = '未進貨'; doc.receivedAt = '';
+      });
+      await save();
+      return sendJson(res, 200, { ok: true, updated: plan.length, ...statePayload(me, req) });
+    }
     if (method === 'PUT' && id) {
       const doc = state.purchases.find(x => x.id === id);
       if (!doc) throw new HttpError(404, '找不到進貨單');
