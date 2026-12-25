@@ -85,6 +85,20 @@ function migratePurchases(){
   });
   return changed;
 }
+/* 銷貨狀態：未銷貨／已銷貨；舊銷貨單無狀態預設已銷貨。庫存照舊於建立銷貨單時扣除，
+ * 標記已銷貨只改狀態與 soldAt，不重複扣庫存；刪除銷貨單照舊退回庫存。 */
+function normalizeSaleStatus(v){return v==='未銷貨'?'未銷貨':'已銷貨';}
+function migrateSales(){
+  let changed=false;
+  if(!Array.isArray(state.sales)){state.sales=[];changed=true;}
+  state.sales.forEach(d=>{
+    const st=normalizeSaleStatus(d.status);
+    if(d.status!==st){d.status=st;changed=true;}
+    if(st==='已銷貨'&&!d.soldAt){d.soldAt=d.createdAt||d.date||now();changed=true;}
+    if(st==='未銷貨'&&d.soldAt){d.soldAt='';changed=true;}
+  });
+  return changed;
+}
 function receivePurchase(doc,norm){
   // 已進貨才入庫並更新成本（零件單價=進貨單價）
   if(norm){applyItemImages(norm);norm.forEach(n=>{n.part.price=n.price;moveStock(n.part,n.quantity,'進貨入庫',doc.id);});}
@@ -819,7 +833,8 @@ async function initStorage() {
     const migratedBlockedIps = migrateBlockedIps();
     const migratedLoginFailures = migrateLoginFailures();
     const migratedPurchases = migratePurchases();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps || migratedLoginFailures || migratedPurchases) await save();
+    const migratedSales = migrateSales();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps || migratedLoginFailures || migratedPurchases || migratedSales) await save();
     console.log('資料儲存：Neon Postgres');
   } else {
     try {
@@ -835,7 +850,8 @@ async function initStorage() {
     const migratedBlockedIps = migrateBlockedIps();
     const migratedLoginFailures = migrateLoginFailures();
     const migratedPurchases = migratePurchases();
-    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps || migratedLoginFailures || migratedPurchases) save();
+    const migratedSales = migrateSales();
+    if (migrated || migratedCats || migratedBrands || migratedSuppliers || migratedParts || migratedSettings || migratedLoginLogs || migratedBlockedIps || migratedLoginFailures || migratedPurchases || migratedSales) save();
     console.log('資料儲存：本機 JSON 檔 ' + DATA_FILE);
   }
 }
@@ -1943,11 +1959,25 @@ async function handleApi(req, res, url) {
         customerName: (state.customers.find(c => c.id === body.customerId) || {}).name || str(body.customerName),
         date: str(body.date) || now().slice(0, 10), note: str(body.note),
         items: snapshotItems(norm),
-        total: norm.reduce((a, n) => a + n.price * n.quantity, 0), createdAt: now()
+        total: norm.reduce((a, n) => a + n.price * n.quantity, 0), createdAt: now(),
+        status: body.status === '已銷貨' ? '已銷貨' : '未銷貨',
+        soldAt: body.status === '已銷貨' ? now() : ''
       };
       applyItemImages(norm);
       norm.forEach(n => moveStock(n.part, -n.quantity, '銷貨出庫', doc.id));
       state.sales.unshift(doc);
+      await save();
+      return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
+    }
+    if (method === 'PUT' && id) {
+      const doc = state.sales.find(x => x.id === id);
+      if (!doc) throw new HttpError(404, '找不到銷貨單');
+      if (body.status === '已銷貨') {
+        // 建立時已扣庫存，標記已銷貨不重複扣；重複標記保留原 soldAt
+        if (normalizeSaleStatus(doc.status) !== '已銷貨') { doc.status = '已銷貨'; doc.soldAt = now(); }
+      } else if (body.status === '未銷貨') {
+        if (normalizeSaleStatus(doc.status) === '已銷貨') bad('已銷貨單不可改回未銷貨');
+      } else bad('銷貨狀態不正確');
       await save();
       return sendJson(res, 200, { ok: true, item: doc, ...statePayload(me, req) });
     }

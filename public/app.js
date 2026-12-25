@@ -22,6 +22,9 @@ let partPage = 1;                 // 零件分類篩選目前頁碼
 const PURCHASE_PAGE_SIZE = 10;    // 進貨單清單每頁顯示筆數
 let purchasePage = 1;             // 進貨目前頁碼
 let purchasesTab = 'pending';     // 進貨分頁：pending 未進貨管理（預設）／received 已進貨管理
+const SALE_PAGE_SIZE = 10;        // 銷貨單清單每頁顯示筆數
+let salePage = 1;                 // 銷貨目前頁碼
+let salesTab = 'pending';         // 銷貨分頁：pending 未銷貨管理（預設）／sold 已銷貨管理
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
 let ipManagementTab = 'logs';     // IP管理分頁：logs 登入紀錄（預設）／counts IP登入次數／stats IP流量統計／blocked IP封鎖清單
 let ipStatsPeriod = 'weekly';     // IP流量統計期間：weekly 每週／monthly 每月／yearly 每年
@@ -385,7 +388,7 @@ function goSettings(section) {
 function toolbar(title, addButtons) {
   return `<div class="toolbar"><h2>${title}</h2>
     <input type="search" placeholder="搜尋…" value="${esc(searchText)}"
-      oninput="searchText=this.value;purchasePage=1;renderTab(true)">
+      oninput="searchText=this.value;purchasePage=1;salePage=1;renderTab(true)">
     ${isAdmin() ? (addButtons || '') : '<span class="badge">只能查看</span>'}</div>`;
 }
 function matchSearch(obj) {
@@ -1338,6 +1341,7 @@ async function deleteDoc(seg, id, confirmMsg) {
     if (seg === 'parts') clampPartPage();
     // 刪除進貨單後頁碼夾回有效範圍（例如刪掉最後一頁唯一一筆）
     if (seg === 'purchases') clampPurchasePage();
+    if (seg === 'sales') clampSalePage();
     renderApp(); toast('已刪除');
   } catch (e) { toast(e.message); }
 }
@@ -2084,6 +2088,7 @@ async function savePart(id) {
 
 /* ---------- 進貨 / 銷貨 ---------- */
 function purchaseStatus(d) { return d && d.status === '未進貨' ? '未進貨' : '已進貨'; }
+function saleStatus(d) { return d && d.status === '未銷貨' ? '未銷貨' : '已銷貨'; }
 function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
   const isPurchase = seg === 'purchases';
   // 未進貨管理清單欄位：零件名稱起；已進貨管理與銷貨維持原欄位
@@ -2112,16 +2117,20 @@ function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
       <tbody>${rows}</tbody></table></div>`;
   }
   const showMeta = !pendingOnly;
-  return `<table><thead><tr>${showMeta ? `<th>日期</th><th>${partyLabel}</th>` : ''}<th>${isPurchase ? '進貨明細' : '明細'}</th>${showMeta && isPurchase ? '<th>狀態</th>' : ''}${showMeta ? '<th>總金額</th>' : ''}<th>操作</th></tr></thead>
+  const isSale = seg === 'sales';
+  return `<table><thead><tr>${showMeta ? `<th>日期</th><th>${partyLabel}</th>` : ''}<th>${isPurchase ? '進貨明細' : '明細'}</th>${showMeta && (isPurchase || isSale) ? '<th>狀態</th>' : ''}${showMeta ? '<th>總金額</th>' : ''}<th>操作</th></tr></thead>
     <tbody>${list.map(d => `<tr>${showMeta ? `<td>${esc(d.date)}</td><td>${esc(d[partyField])}</td>` : ''}
     <td>${(d.items || []).map(i => isPurchase
       ? `${thumb(i.image, 'sm')}${esc(i.brand)} ${esc(i.name)} × ${i.quantity}，進貨單價 ${money(i.price)}，小計 ${money((Number(i.price) || 0) * (Number(i.quantity) || 0))}`
       : `${thumb(i.image, 'sm')}${esc(i.brand)} ${esc(i.name)} × ${i.quantity}`).join('<br>')}</td>
     ${showMeta && isPurchase ? `<td><span class="badge">${purchaseStatus(d)}</span></td>` : ''}
+    ${showMeta && isSale ? `<td><span class="badge">${saleStatus(d)}</span></td>` : ''}
     ${showMeta ? `<td>${money(d.total)}</td>` : ''}
     <td>${isAdmin() ? `<div class="actions">${isPurchase && purchaseStatus(d) === '未進貨'
       ? `<button class="btn secondary small" onclick="openPurchaseForm('${d.id}')">編輯</button>
       <button class="btn small" onclick="markPurchaseReceived('${d.id}')">標記已進貨</button>` : ''}
+      ${isSale && saleStatus(d) === '未銷貨'
+      ? `<button class="btn small" onclick="markSaleSold('${d.id}')">標記已銷貨</button>` : ''}
       <button class="btn danger small"
       onclick="deleteDoc('${seg}','${d.id}','${isPurchase && purchaseStatus(d) === '未進貨' ? '確定刪除此未進貨單？不影響庫存。' : '確定刪除？庫存會還原。'}')">刪除</button></div>` : ''}</td></tr>`).join('')}
     </tbody></table>`;
@@ -2250,10 +2259,67 @@ async function savePurchase(id = '') {
     renderTab();
   }
 }
+async function markSaleSold(id) {
+  if (!confirm('確定標記已銷貨？庫存已於建立銷貨單時扣除，不會重複扣庫存。')) return;
+  try {
+    applyState(await api('/api/sales/' + id, 'PUT', { status: '已銷貨' }));
+    salesTab = 'sold'; salePage = 1; renderApp(); toast('已標記已銷貨');
+  } catch (e) { toast(e.message); }
+}
+function setSalesTab(tab) {
+  salesTab = tab === 'sold' ? 'sold' : 'pending';
+  salePage = 1; renderTab();
+}
+/* 銷貨單清單：搜尋同時生效，每頁顯示 10 筆 */
+function filteredSales() {
+  const want = salesTab === 'sold' ? '已銷貨' : '未銷貨';
+  return data('sales').filter(d => saleStatus(d) === want).filter(matchSearch);
+}
+function saleTotalPages() {
+  return Math.max(1, Math.ceil(filteredSales().length / SALE_PAGE_SIZE));
+}
+function clampSalePage() {
+  salePage = Math.min(Math.max(1, Number(salePage) || 1), saleTotalPages());
+  return salePage;
+}
+function changeSalePage(page) {
+  salePage = Number(page) || 1;
+  clampSalePage();
+  renderTab();
+}
+function salePaginationHtml(totalPages, totalCount) {
+  if (totalCount <= SALE_PAGE_SIZE) return '';
+  const pageButtons = Array.from({ length: totalPages }, (_, index) => {
+    const page = index + 1;
+    const active = page === salePage;
+    return `<button type="button" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}
+      aria-label="銷貨第 ${page} 頁" onclick="changeSalePage(${page})">${page}</button>`;
+  }).join('');
+  return `<nav class="pagination" aria-label="銷貨分頁">
+    <button type="button" onclick="changeSalePage(${salePage - 1})" ${salePage <= 1 ? 'disabled' : ''}>上一頁</button>
+    ${pageButtons}
+    <button type="button" onclick="changeSalePage(${salePage + 1})" ${salePage >= totalPages ? 'disabled' : ''}>下一頁</button>
+  </nav>`;
+}
 function viewSales() {
-  const list = data('sales').filter(matchSearch);
+  const list = filteredSales();
+  const totalPages = saleTotalPages();
+  clampSalePage();
+  const pagedSales = list.slice(
+    (salePage - 1) * SALE_PAGE_SIZE,
+    salePage * SALE_PAGE_SIZE);
+  const pagination = salePaginationHtml(totalPages, list.length);
+  const pendingCount = data('sales').filter(d => saleStatus(d) === '未銷貨').length;
+  const soldCount = data('sales').filter(d => saleStatus(d) === '已銷貨').length;
   return toolbar('銷貨', `<button class="btn" onclick="openSaleForm()">新增銷貨單</button>`) +
-    (list.length ? docTable(list, 'sales', '客戶', 'customerName') : '<div class="empty">尚無銷貨單</div>');
+    `<div class="segmented" role="group" aria-label="銷貨管理分頁">
+      <button class="${salesTab === 'pending' ? 'active' : ''}" aria-pressed="${salesTab === 'pending'}"
+        onclick="setSalesTab('pending')">未銷貨管理（${pendingCount}）</button>
+      <button class="${salesTab === 'sold' ? 'active' : ''}" aria-pressed="${salesTab === 'sold'}"
+        onclick="setSalesTab('sold')">已銷貨管理（${soldCount}）</button>
+    </div>` +
+    (list.length ? docTable(pagedSales, 'sales', '客戶', 'customerName') + pagination
+      : `<div class="empty">尚無${salesTab === 'sold' ? '已銷貨' : '未銷貨'}單</div>`);
 }
 function openSaleForm() {
   itemRowSeq = 0;
@@ -2262,7 +2328,11 @@ function openSaleForm() {
     <div class="grid2">
       <div><label>客戶</label><select id="sa-customer"><option value="">未指定</option>${customers}</select></div>
       <div><label>日期</label><input id="sa-date" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
+      <div><label>銷貨狀態</label><select id="sa-status">
+        <option value="未銷貨" selected>未銷貨</option>
+        <option value="已銷貨">已銷貨</option></select></div>
     </div>
+    <small class="hint">庫存於建立銷貨單時扣除；未銷貨之後標記已銷貨不會重複扣庫存。</small>
     <label>銷貨明細</label>
     <div id="item-rows">${itemRowHtml('銷貨單價', false, false, null, true)}</div>
     <button type="button" class="btn secondary small" style="margin-top:10px"
@@ -2271,10 +2341,23 @@ function openSaleForm() {
     ${modalFoot('建立銷貨單', 'saveSale()')}`);
 }
 async function saveSale() {
-  await submitModal(() => api('/api/sales', 'POST', {
-    customerId: val('sa-customer'), date: val('sa-date'),
+  const status = val('sa-status') || '未銷貨';
+  const saved = await submitModal(() => api('/api/sales', 'POST', {
+    customerId: val('sa-customer'), date: val('sa-date'), status,
     items: collectItems(), note: val('sa-note')
-  }), '銷貨單已建立，零件已扣庫存');
+  }), status === '已銷貨' ? '已銷貨單已建立，零件已扣庫存' : '未銷貨單已建立，零件已扣庫存');
+  if (saved) {
+    salesTab = status === '已銷貨' ? 'sold' : 'pending';
+    let idx = saved.item
+      ? filteredSales().findIndex(doc => doc.id === saved.item.id) : -1;
+    if (idx < 0 && saved.item) {
+      searchText = '';
+      idx = filteredSales().findIndex(doc => doc.id === saved.item.id);
+    }
+    salePage = idx >= 0 ? Math.floor(idx / SALE_PAGE_SIZE) + 1 : salePage;
+    clampSalePage();
+    renderTab();
+  }
 }
 
 /* ---------- 報表 ---------- */
@@ -2304,7 +2387,7 @@ function viewReports() {
 }
 function exportCsv() {
   const rows = [['類型', '日期', '對象', '金額']];
-  data('sales').forEach(s => rows.push(['銷貨', s.date, s.customerName, s.total]));
+  data('sales').forEach(s => rows.push(['銷貨（' + saleStatus(s) + '）', s.date, s.customerName, s.total]));
   data('purchases').forEach(s => rows.push(['進貨（' + purchaseStatus(s) + '）', s.date, s.supplierName, s.total]));
   data('repairs').forEach(s => rows.push(['維修', (s.createdAt || '').slice(0, 10), s.customerName, repairTotalClient(s)]));
   const csv = '﻿' + rows.map(r => r.map(c => `"${String(c == null ? '' : c).replace(/"/g, '""')}"`).join(',')).join('\n');
