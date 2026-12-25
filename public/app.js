@@ -20,6 +20,7 @@ let brandPage = 1;                // 廠牌管理目前頁碼
 const PART_PAGE_SIZE = 10;        // 零件分類篩選清單每頁顯示筆數
 let partPage = 1;                 // 零件分類篩選目前頁碼
 const PURCHASE_PAGE_SIZE = 10;    // 進貨單清單每頁顯示筆數
+const SAFE_STOCK_NORMAL = 2;      // 安全庫存正常值（缺貨管理顯示；庫存低於此值列入自動缺貨）
 let purchasePage = 1;             // 進貨目前頁碼
 let purchasesTab = 'pending';     // 進貨分頁：pending 未進貨管理（預設）／received 已進貨管理／shortage 缺貨管理
 const pendingPurchaseSelection = new Set(); // 未進貨勾選（跨頁保留）
@@ -2314,6 +2315,7 @@ function manualShortageTableHtml(docs) {
         <td>${esc(supplier ? supplier.company : (d.supplierName || ''))}</td>
         <td>${money(part ? part.price : i.price)}</td>
         <td>${part ? (Number(part.quantity) || 0) : 0}</td>
+        <td>${SAFE_STOCK_NORMAL}</td>
         <td>${i.quantity ?? ''}</td>
         <td>${money(i.price)}</td>
         ${idx === 0 ? `<td rowspan="${items.length}">${isAdmin()
@@ -2322,14 +2324,16 @@ function manualShortageTableHtml(docs) {
     });
   }).join('');
   return `<div class="section"><h3>手動移入（${docs.length} 筆）</h3>
+    <small class="hint">安全庫存正常值：${SAFE_STOCK_NORMAL}</small>
     <div class="table-wrap"><table><thead><tr><th>預覽圖</th><th>零件名稱</th>
-    <th>供應商名稱</th><th>零件單價</th><th>庫存數量</th><th>進貨數量</th><th>進貨單價</th><th>操作</th></tr></thead>
+    <th>供應商名稱</th><th>零件單價</th><th>庫存數量</th><th>安全庫存正常值</th><th>進貨數量</th><th>進貨單價</th><th>操作</th></tr></thead>
     <tbody>${rows}</tbody></table></div></div>`;
 }
 function shortageTableHtml(pagedParts) {
-  return `<div class="section"><h3>自動缺貨零件（庫存低於 2）</h3>
+  return `<div class="section"><h3>自動缺貨零件（庫存低於 ${SAFE_STOCK_NORMAL}）</h3>
+    <small class="hint">安全庫存正常值：${SAFE_STOCK_NORMAL}，庫存低於正常值列入缺貨管理</small>
     <div class="table-wrap"><table><thead><tr><th>預覽圖</th><th>零件名稱</th>
-    <th>供應商名稱</th><th>零件單價</th><th>庫存數量</th><th>庫存警示</th></tr></thead>
+    <th>供應商名稱</th><th>零件單價</th><th>庫存數量</th><th>安全庫存正常值</th><th>庫存警示</th></tr></thead>
     <tbody>${pagedParts.map(part => {
       const supplier = partSupplierInfo(part);
       const quantity = Number(part.quantity) || 0;
@@ -2339,6 +2343,7 @@ function shortageTableHtml(pagedParts) {
         <td>${supplier ? esc(supplier.company) : ''}</td>
         <td>${money(part.price)}</td>
         <td>${quantity}</td>
+        <td>${SAFE_STOCK_NORMAL}</td>
         <td>${stockWarningHtml(part)}</td></tr>`;
     }).join('')}
     </tbody></table></div></div>`;
@@ -2378,7 +2383,7 @@ function viewPurchases() {
     (isShortage
       ? ((manualShortage.length ? manualShortageTableHtml(manualShortage) : '') +
         (list.length ? shortageTableHtml(pagedPurchases) + pagination
-          : (manualShortage.length ? '' : '<div class="empty">目前無缺貨零件（庫存低於 2），也無手動移入的未進貨單</div>')))
+          : (manualShortage.length ? '' : `<div class="empty">目前無缺貨零件（安全庫存正常值 ${SAFE_STOCK_NORMAL}，庫存低於正常值列入），也無手動移入的未進貨單</div>`)))
       : (list.length
         ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName', purchasesTab !== 'received') + pagination
         : `<div class="empty">尚無${purchasesTab === 'received' ? '已進貨' : '未進貨'}單</div>`));
