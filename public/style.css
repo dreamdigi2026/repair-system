@@ -154,3 +154,6 @@ small.hint{color:#7a8a99}
 .customer-picker label{margin-top:0;color:#123a5f;font-size:15px;font-weight:700}
 .customer-picker select{border-color:#7fb0e3;background:#fff}
 .customer-picker .hint{display:block;margin-top:6px;line-height:1.5}
+
+/* 未進貨管理上方零件清單：進貨數量／單價輸入 */
+.pending-part-input{min-width:84px}
