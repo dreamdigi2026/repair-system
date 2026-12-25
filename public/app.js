@@ -2112,8 +2112,9 @@ function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
       return items.map((i, idx) => {
         const part = data('parts').find(p => p.id === i.partId) || null;
         const supplier = part ? partSupplierInfo(part) : null;
+        const img = (part && part.image) || i.image || '';
         return `<tr>
-      <td><b>${esc(part ? part.name : (i.name || ''))}</b></td>
+      <td>${img ? thumb(img, 'sm') : '<small class="hint">無圖</small>'} <b>${esc(part ? part.name : (i.name || ''))}</b></td>
       <td>${esc(supplier ? supplier.company : (d.supplierName || ''))}</td>
       <td>${money(part ? part.price : i.price)}</td>
       <td>${i.quantity ?? ''}</td>
