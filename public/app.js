@@ -22,6 +22,8 @@ let partPage = 1;                 // 零件分類篩選目前頁碼
 const PURCHASE_PAGE_SIZE = 10;    // 進貨單清單每頁顯示筆數
 let purchasePage = 1;             // 進貨目前頁碼
 let purchasesTab = 'pending';     // 進貨分頁：pending 未進貨管理（預設）／received 已進貨管理
+const pendingPurchaseSelection = new Set(); // 未進貨勾選（跨頁保留）
+let pendingPurchasePageIds = [];  // 未進貨目前頁單號（全部選取用）
 const SALE_PAGE_SIZE = 10;        // 銷貨單清單每頁顯示筆數
 let salePage = 1;                 // 銷貨目前頁碼
 let settingsSection = 'general';  // 設定子頁面：general 一般設定（預設）／ip IP管理
@@ -2107,6 +2109,8 @@ function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
   const isPurchase = seg === 'purchases';
   // 未進貨管理清單欄位：零件名稱起；已進貨管理與銷貨維持原欄位
   if (isPurchase && pendingOnly) {
+    pendingPurchasePageIds = list.map(d => d.id);
+    const allSelected = list.length > 0 && list.every(d => pendingPurchaseSelection.has(d.id));
     const rows = list.flatMap(d => {
       const items = (d.items || []).length ? d.items : [{}];
       return items.map((i, idx) => {
@@ -2114,6 +2118,9 @@ function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
         const supplier = part ? partSupplierInfo(part) : null;
         const img = (part && part.image) || i.image || '';
         return `<tr>
+      ${idx === 0 ? `<td rowspan="${items.length}"><input type="checkbox" aria-label="選取未進貨單"
+        ${pendingPurchaseSelection.has(d.id) ? 'checked' : ''}
+        onchange="togglePendingPurchase('${d.id}', this.checked)"></td>` : ''}
       <td>${img ? thumb(img, 'sm') : '<small class="hint">無圖</small>'} <b>${esc(part ? part.name : (i.name || ''))}</b></td>
       <td>${esc(supplier ? supplier.company : (d.supplierName || ''))}</td>
       <td>${money(part ? part.price : i.price)}</td>
@@ -2127,7 +2134,9 @@ function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
     </tr>`;
       });
     }).join('');
-    return `<div class="table-wrap"><table><thead><tr><th>零件名稱</th><th>供應商名稱</th><th>零件單價</th>
+    return `<div class="table-wrap"><table><thead><tr><th><label><input type="checkbox" aria-label="全部選取"
+      ${allSelected ? 'checked' : ''} onchange="toggleAllPendingPurchases(this.checked)"> 全部選取</label></th>
+      <th>零件名稱</th><th>供應商名稱</th><th>零件單價</th>
       <th>進貨數量</th><th>進貨單價</th><th>小計</th><th>操作</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
   }
@@ -2152,6 +2161,37 @@ async function markPurchaseReceived(id) {
     applyState(await api('/api/purchases/' + id, 'PUT', { status: '已進貨' }));
     purchasesTab = 'received'; purchasePage = 1; renderApp(); toast('已標記已進貨，零件已入庫');
   } catch (e) { toast(e.message); }
+}
+function togglePendingPurchase(id, checked) {
+  if (checked) pendingPurchaseSelection.add(id);
+  else pendingPurchaseSelection.delete(id);
+  renderTab();
+}
+function toggleAllPendingPurchases(checked) {
+  pendingPurchasePageIds.forEach(id => {
+    if (checked) pendingPurchaseSelection.add(id);
+    else pendingPurchaseSelection.delete(id);
+  });
+  renderTab();
+}
+async function submitPendingPurchases() {
+  const ids = [...pendingPurchaseSelection].filter(id =>
+    data('purchases').some(d => d.id === id && purchaseStatus(d) === '未進貨'));
+  if (!ids.length) { toast('請先勾選未進貨單'); return; }
+  if (!confirm(`確定送出進貨 ${ids.length} 筆？零件將入庫並更新成本。`)) return;
+  let done = 0;
+  try {
+    for (const id of ids) {
+      applyState(await api('/api/purchases/' + id, 'PUT', { status: '已進貨' }));
+      pendingPurchaseSelection.delete(id);
+      done++;
+    }
+    purchasesTab = 'received'; purchasePage = 1; renderApp();
+    toast(`已送出進貨 ${done} 筆，零件已入庫`);
+  } catch (e) {
+    renderApp();
+    toast(done ? `已送出 ${done} 筆，其餘失敗：${e.message}` : e.message);
+  }
 }
 function setPurchasesTab(tab) {
   purchasesTab = tab === 'received' ? 'received' : 'pending';
@@ -2196,6 +2236,12 @@ function viewPurchases() {
     (purchasePage - 1) * PURCHASE_PAGE_SIZE,
     purchasePage * PURCHASE_PAGE_SIZE);
   const pagination = purchasePaginationHtml(totalPages, list.length);
+  // 清除已不存在／已進貨的勾選
+  [...pendingPurchaseSelection].forEach(id => {
+    if (!data('purchases').some(d => d.id === id && purchaseStatus(d) === '未進貨'))
+      pendingPurchaseSelection.delete(id);
+  });
+  const selectedCount = pendingPurchaseSelection.size;
   const pendingCount = data('purchases').filter(d => purchaseStatus(d) === '未進貨').length;
   const receivedCount = data('purchases').filter(d => purchaseStatus(d) === '已進貨').length;
   return toolbar('進貨', '') +
@@ -2205,6 +2251,10 @@ function viewPurchases() {
       <button class="${purchasesTab === 'received' ? 'active' : ''}" aria-pressed="${purchasesTab === 'received'}"
         onclick="setPurchasesTab('received')">已進貨管理（${receivedCount}）</button>
     </div>` +
+    (purchasesTab !== 'received' && isAdmin()
+      ? `<div class="actions" style="margin:10px 0">
+          <button class="btn" onclick="submitPendingPurchases()" ${selectedCount ? '' : 'disabled'}>送出進貨${selectedCount ? `（${selectedCount}）` : ''}</button>
+          <small class="hint">已勾選 ${selectedCount} 筆</small></div>` : '') +
     (list.length ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName', purchasesTab !== 'received') + pagination
       : `<div class="empty">尚無${purchasesTab === 'received' ? '已進貨' : '未進貨'}單</div>`);
 }
