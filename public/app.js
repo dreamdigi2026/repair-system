@@ -1010,7 +1010,7 @@ function onRepairMainCategoryChange(n) {
   filterRepairPartOptions(n);
 }
 let itemRowSeq = 0;
-function itemRowHtml(priceLabel, isPurchase = false, isRepair = false, preset = null) {
+function itemRowHtml(priceLabel, isPurchase = false, isRepair = false, preset = null, isSale = false) {
   const n = ++itemRowSeq;
   const options = isPurchase
     ? purchasePartOptions(preset ? preset.partId : '')
@@ -1019,7 +1019,7 @@ function itemRowHtml(priceLabel, isPurchase = false, isRepair = false, preset = 
       : data('parts').map(p =>
           `<option value="${p.id}">${esc(p.category)}｜${esc(p.brand)} ${esc(p.name)}（庫存 ${p.quantity}）</option>`
         ).join('');
-  return `<div class="item-row" id="item-row-${n}"${isPurchase ? ' data-purchase="1"' : ''}${isRepair ? ' data-repair="1"' : ''}${preset && preset.showPreview ? ' data-preview="1"' : ''}>
+  return `<div class="item-row" id="item-row-${n}"${isPurchase ? ' data-purchase="1"' : ''}${isRepair ? ' data-repair="1"' : ''}${isSale ? ' data-sale="1"' : ''}${preset && preset.showPreview ? ' data-preview="1"' : ''}>
     <div class="grid">
       <div><label>從零件庫存選零件</label>
         ${isRepair ? `<div class="repair-part-filters">
@@ -1038,7 +1038,7 @@ function itemRowHtml(priceLabel, isPurchase = false, isRepair = false, preset = 
       ${(isPurchase && !(preset && preset.allowRemove)) ? '' : `<button type="button" class="btn danger small" onclick="document.getElementById('item-row-${n}').remove();updateRepairTotal()">移除</button>`}
     </div>
     <div class="part-info" id="item-info-${n}"></div>
-    ${(isPurchase || isRepair) ? '' : imageField('item-image-' + n, '零件圖片上傳與預覽', '')}
+    ${(isPurchase || isRepair || isSale) ? '' : imageField('item-image-' + n, '零件圖片上傳與預覽', '')}
   </div>`;
 }
 function onItemPartChange(n) {
@@ -1049,6 +1049,7 @@ function onItemPartChange(n) {
   const row = document.getElementById('item-row-' + n);
   const isPurchase = !!(row && row.dataset && row.dataset.purchase);
   const isRepair = !!(row && row.dataset && row.dataset.repair);
+  const isSale = !!(row && row.dataset && row.dataset.sale);
   const displayName = isPurchase ? purchaseIdLabel(p.partId, p.name) : esc(p.name);
   // 進貨明細資訊：供應商ID／零件ID 為 0 不顯示（purchaseIdLabel 處理），
   // 庫存數量／金額為 0 亦不顯示，避免提示文字出現 0
@@ -1061,9 +1062,9 @@ function onItemPartChange(n) {
   const showPreview = isRepair || !!(row && row.dataset && row.dataset.preview);
   const preview = showPreview
     ? (p.image ? thumb(p.image, 'repair-part-preview') : '<span class="thumb repair-part-preview empty">無圖</span>')
-    : isPurchase ? '' : thumb(p.image);
+    : (isPurchase || isSale) ? '' : thumb(p.image);
   info.innerHTML = `${preview}<span>${segments.join('　')}</span>`;
-  if (!isPurchase && !isRepair && p.image) {
+  if (!isPurchase && !isRepair && !isSale && p.image) {
     document.getElementById('item-image-' + n).value = p.image;
     const prev = document.getElementById('item-image-' + n + '-preview');
     prev.src = p.image; prev.style.display = 'block';
@@ -1079,7 +1080,7 @@ function collectItems() {
     items.push({
       partId, quantity: numVal('item-qty-' + n),
       price: val('item-price-' + n) === '' ? null : numVal('item-price-' + n),
-      image: val('item-image-' + n)
+      image: (row.dataset && row.dataset.sale) ? '' : val('item-image-' + n)
     });
   });
   return items;
@@ -2262,10 +2263,10 @@ function openSaleForm() {
       <div><label>客戶</label><select id="sa-customer"><option value="">未指定</option>${customers}</select></div>
       <div><label>日期</label><input id="sa-date" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
     </div>
-    <label>銷貨明細（零件可上傳圖片與預覽）</label>
-    <div id="item-rows">${itemRowHtml('銷貨單價')}</div>
+    <label>銷貨明細</label>
+    <div id="item-rows">${itemRowHtml('銷貨單價', false, false, null, true)}</div>
     <button type="button" class="btn secondary small" style="margin-top:10px"
-      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('銷貨單價'))">＋ 加零件</button>
+      onclick="document.getElementById('item-rows').insertAdjacentHTML('beforeend', itemRowHtml('銷貨單價', false, false, null, true))">＋ 加零件</button>
     <label>備註</label><input id="sa-note">
     ${modalFoot('建立銷貨單', 'saveSale()')}`);
 }
