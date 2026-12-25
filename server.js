@@ -1846,7 +1846,19 @@ async function handleApi(req, res, url) {
       // 刪除供應商後公司ID 重新排成 0、1、2…，不跳號；內部 id 連結不受影響
       if (seg === 'suppliers') renumberSuppliers();
       // 刪除零件後零件ID 重新排成 0、1、2…，不跳號；內部 id 連結不受影響
-      if (seg === 'parts') renumberParts();
+      if (seg === 'parts') {
+        renumberParts();
+        // 同步刪除未進貨單中該零件明細；明細空了刪整單。已進貨單保留歷史。
+        state.purchases = (state.purchases || []).filter(doc => {
+          if (normalizePurchaseStatus(doc.status) !== '未進貨') return true;
+          const before = (doc.items || []).length;
+          doc.items = (doc.items || []).filter(i => i.partId !== id);
+          if (doc.items.length !== before) {
+            doc.total = doc.items.reduce((a, i) => a + num(i.price) * num(i.quantity), 0);
+          }
+          return doc.items.length > 0;
+        });
+      }
       await save();
       return sendJson(res, 200, { ok: true, ...statePayload(me, req) });
     }
