@@ -2177,7 +2177,7 @@ function viewPurchases() {
   const pagination = purchasePaginationHtml(totalPages, list.length);
   const pendingCount = data('purchases').filter(d => purchaseStatus(d) === '未進貨').length;
   const receivedCount = data('purchases').filter(d => purchaseStatus(d) === '已進貨').length;
-  return toolbar('進貨', `<button class="btn" onclick="openPurchaseForm()">新增進貨單</button>`) +
+  return toolbar('進貨', '') +
     `<div class="segmented" role="group" aria-label="進貨管理分頁">
       <button class="${purchasesTab === 'pending' ? 'active' : ''}" aria-pressed="${purchasesTab === 'pending'}"
         onclick="setPurchasesTab('pending')">未進貨管理（${pendingCount}）</button>
