@@ -27,6 +27,7 @@ let pendingPartPage = 1;          // 零件清單目前頁碼
 let pendingPartSearch = '';       // 零件清單搜尋（名稱／分類／廠牌／供應商）
 let pendingPartMainCategory = ''; // 零件清單主分類篩選
 let pendingPartSubCategory = '';  // 零件清單子分類篩選
+let pendingPartStockFilter = '1'; // 零件清單庫存量篩選（預設庫存量 1）
 const pendingPartSelection = new Set(); // 零件清單勾選（跨頁跨篩選保留）
 const pendingPartDraft = new Map();     // 勾選零件進貨數量／單價輸入值
 const SALE_PAGE_SIZE = 10;        // 銷貨單清單每頁顯示筆數
@@ -2172,9 +2173,17 @@ async function markPurchaseReceived(id) {
 }
 /* 未進貨管理上方零件清單：全部零件可勾選加入未進貨；
  * 搜尋與主／子分類篩選同時生效，每頁 10 筆數字分頁，勾選跨頁跨篩選保留 */
+function pendingPartStockMatches(part) {
+  const qty = Number(part.quantity) || 0;
+  if (pendingPartStockFilter === '0') return qty === 0;
+  if (pendingPartStockFilter === '1') return qty === 1;
+  if (pendingPartStockFilter === '2plus') return qty >= 2;
+  return true;
+}
 function filteredPendingParts() {
   const kw = pendingPartSearch.trim().toLowerCase();
   return data('parts').filter(part => {
+    if (!pendingPartStockMatches(part)) return false;
     if (!repairPartMatches(part, '', pendingPartMainCategory, pendingPartSubCategory))
       return false;
     if (!kw) return true;
@@ -2293,20 +2302,15 @@ function pendingPartsPickerHtml() {
   const rows = paged.map(part => {
     const brand = partBrandInfo(part);
     const supplier = partSupplierInfo(part);
-    const { main, child, legacy } = partCategorySelection(part);
     const entry = pendingPartEntry(part);
     return `<tr>
       <td><input type="checkbox" aria-label="選取零件"
         ${pendingPartSelection.has(part.id) ? 'checked' : ''}
         onchange="togglePendingPartSelection('${part.id}', this.checked)"></td>
       <td>${thumb(part.image)}</td>
-      <td>${esc(main ? main.name : legacy)}</td>
-      <td>${esc(child ? child.name : '')}</td>
       <td>${brand ? thumb(brand.image, 'brand-icon') : ''}</td>
       <td>${brand ? esc(brand.name) : ''}</td>
-      <td><b>${esc(part.name)}</b></td>
       <td>${supplier ? esc(supplier.company) : ''}</td>
-      <td>${money(part.price)}</td>
       <td>${Number(part.quantity) || 0}</td>
       <td><input type="number" min="0" step="any" class="pending-part-input"
         id="pending-part-qty-${part.id}" value="${esc(entry.quantity)}"
@@ -2338,10 +2342,17 @@ function pendingPartsPickerHtml() {
         <option value="" ${!pendingPartSubCategory ? 'selected' : ''}>全部子分類</option>
         ${subs.map(({ cat: c, depth }) => `<option value="${c.id}" ${pendingPartSubCategory === c.id ? 'selected' : ''}>${esc(categoryIndentLabel(c.name, depth - 1))}</option>`).join('')}
       </select>
+      <select style="max-width:280px" aria-label="庫存量篩選"
+        onchange="pendingPartStockFilter=this.value;pendingPartPage=1;renderTab()">
+        <option value="" ${!pendingPartStockFilter ? 'selected' : ''}>全部庫存量</option>
+        <option value="0" ${pendingPartStockFilter === '0' ? 'selected' : ''}>庫存量 0</option>
+        <option value="1" ${pendingPartStockFilter === '1' ? 'selected' : ''}>庫存量 1</option>
+        <option value="2plus" ${pendingPartStockFilter === '2plus' ? 'selected' : ''}>庫存量 2 以上</option>
+      </select>
     </div>
     ${list.length ? `<div class="table-wrap"><table><thead><tr><th>選取</th>
-      <th>零件圖示</th><th>零件分類</th><th>子分類</th><th>廠牌圖示</th><th>廠牌名稱</th>
-      <th>零件名稱</th><th>供應商名稱</th><th>零件單價</th><th>庫存數量</th>
+      <th>零件圖示</th><th>廠牌圖示</th><th>廠牌名稱</th>
+      <th>供應商名稱</th><th>庫存數量</th>
       <th>進貨數量</th><th>進貨單價</th></tr></thead>
       <tbody>${rows}</tbody></table></div>${pendingPartPaginationHtml(totalPages, list.length)}`
       : '<div class="empty">查無符合的零件</div>'}
