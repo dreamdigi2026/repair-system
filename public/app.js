@@ -2241,11 +2241,10 @@ function viewPurchases() {
         onclick="setPurchasesTab('pending')">未進貨管理（${pendingCount}）</button>
       <button class="${purchasesTab === 'received' ? 'active' : ''}" aria-pressed="${purchasesTab === 'received'}"
         onclick="setPurchasesTab('received')">已進貨管理（${receivedCount}）</button>
+      ${purchasesTab !== 'received' && isAdmin()
+        ? `<button class="btn" onclick="submitPendingPurchases()" ${selectedCount ? '' : 'disabled'}>送出進貨${selectedCount ? `（${selectedCount}）` : ''}</button>
+          <small class="hint" style="align-self:center">已勾選 ${selectedCount} 筆</small>` : ''}
     </div>` +
-    (purchasesTab !== 'received' && isAdmin()
-      ? `<div class="actions" style="margin:10px 0">
-          <button class="btn" onclick="submitPendingPurchases()" ${selectedCount ? '' : 'disabled'}>送出進貨${selectedCount ? `（${selectedCount}）` : ''}</button>
-          <small class="hint">已勾選 ${selectedCount} 筆</small></div>` : '') +
     (list.length ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName', purchasesTab !== 'received') + pagination
       : `<div class="empty">尚無${purchasesTab === 'received' ? '已進貨' : '未進貨'}單</div>`);
 }
