@@ -2084,23 +2084,14 @@ async function savePart(id) {
 function purchaseStatus(d) { return d && d.status === '未進貨' ? '未進貨' : '已進貨'; }
 function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
   const isPurchase = seg === 'purchases';
-  // 未進貨管理進貨明細顯示零件庫存完整資料；已進貨管理與銷貨維持原欄位
+  // 未進貨管理清單欄位：零件名稱起；已進貨管理與銷貨維持原欄位
   if (isPurchase && pendingOnly) {
     const rows = list.flatMap(d => {
       const items = (d.items || []).length ? d.items : [{}];
       return items.map((i, idx) => {
         const part = data('parts').find(p => p.id === i.partId) || null;
-        const brand = part ? partBrandInfo(part)
-          : (i.brand ? { name: i.brand, image: i.brandImage || '' } : null);
         const supplier = part ? partSupplierInfo(part) : null;
-        const { main, child, legacy } = part
-          ? partCategorySelection(part) : { main: null, child: null, legacy: '' };
         return `<tr>
-      <td>${thumb(part ? part.image : i.image)}</td>
-      <td>${esc(main ? main.name : legacy)}</td>
-      <td>${esc(child ? child.name : '')}</td>
-      <td>${brand ? thumb(brand.image, 'brand-icon') : ''}</td>
-      <td>${brand ? esc(brand.name) : ''}</td>
       <td><b>${esc(part ? part.name : (i.name || ''))}</b></td>
       <td>${esc(supplier ? supplier.company : (d.supplierName || ''))}</td>
       <td>${money(part ? part.price : i.price)}</td>
@@ -2114,8 +2105,7 @@ function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
     </tr>`;
       });
     }).join('');
-    return `<div class="table-wrap"><table><thead><tr><th>零件圖示</th><th>零件分類</th><th>子分類</th>
-      <th>廠牌圖示</th><th>廠牌名稱</th><th>零件名稱</th><th>供應商名稱</th><th>零件單價</th>
+    return `<div class="table-wrap"><table><thead><tr><th>零件名稱</th><th>供應商名稱</th><th>零件單價</th>
       <th>進貨數量</th><th>進貨單價</th><th>小計</th><th>操作</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
   }
