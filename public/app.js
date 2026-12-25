@@ -2167,7 +2167,7 @@ function toggleAllPendingPurchases(checked) {
 }
 async function submitPendingPurchases() {
   const ids = [...pendingPurchaseSelection].filter(id =>
-    data('purchases').some(d => d.id === id && purchaseStatus(d) === '未進貨'));
+    data('purchases').some(d => d.id === id && purchaseStatus(d) === '未進貨' && visiblePendingPurchase(d)));
   if (!ids.length) { toast('請先勾選未進貨單'); return; }
   if (!confirm(`確定送出進貨 ${ids.length} 筆？零件將入庫並更新成本。`)) return;
   let done = 0;
@@ -2186,7 +2186,7 @@ async function submitPendingPurchases() {
 }
 function openPendingBatchEdit() {
   const docs = [...pendingPurchaseSelection]
-    .map(id => data('purchases').find(d => d.id === id && purchaseStatus(d) === '未進貨'))
+    .map(id => data('purchases').find(d => d.id === id && purchaseStatus(d) === '未進貨' && visiblePendingPurchase(d)))
     .filter(Boolean);
   if (!docs.length) { toast('請先勾選未進貨單'); return; }
   const rows = docs.flatMap(d => (d.items || []).map((i, idx) => {
@@ -2225,10 +2225,20 @@ function setPurchasesTab(tab) {
   purchasesTab = ['received', 'shortage'].includes(tab) ? tab : 'pending';
   purchasePage = 1; renderTab();
 }
+/* 未進貨管理不顯示安全庫存低於 2 的單：明細任一零件庫存 < 2 整單隱藏
+   （零件已刪除視庫存 0）；資料不刪除，庫存補到 >= 2 自動顯示 */
+function visiblePendingPurchase(d) {
+  return (d.items || []).every(i => {
+    const part = data('parts').find(p => p.id === i.partId);
+    return part && (Number(part.quantity) || 0) >= 2;
+  });
+}
 /* 進貨單清單：搜尋同時生效，每頁顯示 10 筆 */
 function filteredPurchases() {
   const want = purchasesTab === 'received' ? '已進貨' : '未進貨';
-  return data('purchases').filter(d => purchaseStatus(d) === want).filter(matchSearch);
+  return data('purchases').filter(d => purchaseStatus(d) === want)
+    .filter(d => want !== '未進貨' || visiblePendingPurchase(d))
+    .filter(matchSearch);
 }
 /* 缺貨管理：自動列出庫存低於 2（0 或 1，未設定視為 0）的零件，庫存 >= 2 自動不顯示 */
 function shortageParts() {
@@ -2300,13 +2310,15 @@ function viewPurchases() {
     (purchasePage - 1) * PURCHASE_PAGE_SIZE,
     purchasePage * PURCHASE_PAGE_SIZE);
   const pagination = purchasePaginationHtml(totalPages, list.length);
-  // 清除已不存在／已進貨的勾選
+  // 清除已不存在／已進貨／已隱藏（庫存低於 2）的勾選，只算顯示中的單
   [...pendingPurchaseSelection].forEach(id => {
-    if (!data('purchases').some(d => d.id === id && purchaseStatus(d) === '未進貨'))
+    if (!data('purchases').some(d => d.id === id && purchaseStatus(d) === '未進貨'
+      && visiblePendingPurchase(d)))
       pendingPurchaseSelection.delete(id);
   });
   const selectedCount = pendingPurchaseSelection.size;
-  const pendingCount = data('purchases').filter(d => purchaseStatus(d) === '未進貨').length;
+  const pendingCount = data('purchases')
+    .filter(d => purchaseStatus(d) === '未進貨' && visiblePendingPurchase(d)).length;
   const receivedCount = data('purchases').filter(d => purchaseStatus(d) === '已進貨').length;
   const shortageCount = shortageParts().length;
   return toolbar('進貨', '') +
