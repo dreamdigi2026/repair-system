@@ -2129,6 +2129,7 @@ function docTable(list, seg, partyLabel, partyField, pendingOnly = false) {
       <td>${money((Number(i.price) || 0) * (Number(i.quantity) || 0))}</td>
       ${idx === 0 ? `<td rowspan="${items.length}">${isAdmin() ? `<div class="actions">
         <button class="btn secondary small" onclick="openPurchaseForm('${d.id}')">編輯</button>
+        <button class="btn secondary small" onclick="setPurchaseShortage('${d.id}', true)">缺貨</button>
         <button class="btn danger small" onclick="deleteDoc('purchases','${d.id}','確定刪除此未進貨單？不影響庫存。')">刪除</button></div>` : ''}</td>` : ''}
     </tr>`;
       });
@@ -2164,6 +2165,14 @@ function toggleAllPendingPurchases(checked) {
     else pendingPurchaseSelection.delete(id);
   });
   renderTab();
+}
+async function setPurchaseShortage(id, shortage) {
+  try {
+    applyState(await api('/api/purchases/' + id, 'PUT', { shortage }));
+    pendingPurchaseSelection.delete(id);
+    renderApp();
+    toast(shortage ? '已移至缺貨管理' : '已移回未進貨管理');
+  } catch (e) { toast(e.message); }
 }
 async function submitPendingPurchases() {
   const ids = [...pendingPurchaseSelection].filter(id =>
@@ -2225,10 +2234,21 @@ function setPurchasesTab(tab) {
   purchasesTab = ['received', 'shortage'].includes(tab) ? tab : 'pending';
   purchasePage = 1; renderTab();
 }
-/* 未進貨管理顯示條件：明細任一進貨數量 > 2 整單隱藏（資料不刪除，改回 <= 2 自動顯示） */
+/* 未進貨管理顯示條件：已移至缺貨管理（shortage）不顯示；
+ * 明細任一進貨數量 > 2 整單隱藏（資料不刪除，改回 <= 2 自動顯示） */
 function visiblePendingPurchase(d) {
-  return purchaseStatus(d) === '未進貨' &&
+  return purchaseStatus(d) === '未進貨' && !d.shortage &&
     (d.items || []).every(i => (Number(i.quantity) || 0) <= 2);
+}
+function manualShortagePurchases() {
+  return data('purchases').filter(d => purchaseStatus(d) === '未進貨' && d.shortage);
+}
+function filteredManualShortagePurchases() {
+  return manualShortagePurchases().filter(d => matchSearch(d) ||
+    (d.items || []).some(i => {
+      const part = data('parts').find(p => p.id === i.partId);
+      return part && matchSearch(part);
+    }));
 }
 /* 進貨單清單：搜尋同時生效，每頁顯示 10 筆 */
 function filteredPurchases() {
@@ -2281,8 +2301,34 @@ function purchasePaginationHtml(totalPages, totalCount) {
     <button type="button" onclick="changePurchasePage(${purchasePage + 1})" ${purchasePage >= totalPages ? 'disabled' : ''}>下一頁</button>
   </nav>`;
 }
+function manualShortageTableHtml(docs) {
+  const rows = docs.flatMap(d => {
+    const items = (d.items || []).length ? d.items : [{}];
+    return items.map((i, idx) => {
+      const part = data('parts').find(p => p.id === i.partId) || null;
+      const supplier = part ? partSupplierInfo(part) : null;
+      const img = (part && part.image) || i.image || '';
+      return `<tr>
+        <td>${img ? thumb(img) : '無圖'}</td>
+        <td><b>${esc(part ? part.name : (i.name || ''))}</b></td>
+        <td>${esc(supplier ? supplier.company : (d.supplierName || ''))}</td>
+        <td>${money(part ? part.price : i.price)}</td>
+        <td>${part ? (Number(part.quantity) || 0) : 0}</td>
+        <td>${i.quantity ?? ''}</td>
+        <td>${money(i.price)}</td>
+        ${idx === 0 ? `<td rowspan="${items.length}">${isAdmin()
+          ? `<button class="btn secondary small" onclick="setPurchaseShortage('${d.id}', false)">移回未進貨管理</button>` : ''}</td>` : ''}
+      </tr>`;
+    });
+  }).join('');
+  return `<div class="section"><h3>手動移入（${docs.length} 筆）</h3>
+    <div class="table-wrap"><table><thead><tr><th>預覽圖</th><th>零件名稱</th>
+    <th>供應商名稱</th><th>零件單價</th><th>庫存數量</th><th>進貨數量</th><th>進貨單價</th><th>操作</th></tr></thead>
+    <tbody>${rows}</tbody></table></div></div>`;
+}
 function shortageTableHtml(pagedParts) {
-  return `<div class="table-wrap"><table><thead><tr><th>預覽圖</th><th>零件名稱</th>
+  return `<div class="section"><h3>自動缺貨零件（庫存低於 2）</h3>
+    <div class="table-wrap"><table><thead><tr><th>預覽圖</th><th>零件名稱</th>
     <th>供應商名稱</th><th>零件單價</th><th>庫存數量</th><th>庫存警示</th></tr></thead>
     <tbody>${pagedParts.map(part => {
       const supplier = partSupplierInfo(part);
@@ -2295,10 +2341,11 @@ function shortageTableHtml(pagedParts) {
         <td>${quantity}</td>
         <td>${stockWarningHtml(part)}</td></tr>`;
     }).join('')}
-    </tbody></table></div>`;
+    </tbody></table></div></div>`;
 }
 function viewPurchases() {
   const isShortage = purchasesTab === 'shortage';
+  const manualShortage = isShortage ? filteredManualShortagePurchases() : [];
   const list = isShortage ? filteredShortageParts() : filteredPurchases();
   const totalPages = purchaseTotalPages();
   clampPurchasePage();
@@ -2314,7 +2361,7 @@ function viewPurchases() {
   const selectedCount = pendingPurchaseSelection.size;
   const pendingCount = data('purchases').filter(visiblePendingPurchase).length;
   const receivedCount = data('purchases').filter(d => purchaseStatus(d) === '已進貨').length;
-  const shortageCount = shortageParts().length;
+  const shortageCount = shortageParts().length + manualShortagePurchases().length;
   return toolbar('進貨', '') +
     `<div class="segmented" role="group" aria-label="進貨管理分頁">
       <button class="${purchasesTab === 'pending' ? 'active' : ''}" aria-pressed="${purchasesTab === 'pending'}"
@@ -2328,11 +2375,13 @@ function viewPurchases() {
           <button class="btn secondary" onclick="openPendingBatchEdit()" ${selectedCount ? '' : 'disabled'}>批次修改</button>
           <small class="hint" style="align-self:center">已勾選 ${selectedCount} 筆</small>` : ''}
     </div>` +
-    (list.length
-      ? (isShortage ? shortageTableHtml(pagedPurchases)
-        : docTable(pagedPurchases, 'purchases', '供應商', 'supplierName', purchasesTab !== 'received')) + pagination
-      : `<div class="empty">${isShortage ? '目前無缺貨零件（庫存低於 2）'
-        : `尚無${purchasesTab === 'received' ? '已進貨' : '未進貨'}單`}</div>`);
+    (isShortage
+      ? ((manualShortage.length ? manualShortageTableHtml(manualShortage) : '') +
+        (list.length ? shortageTableHtml(pagedPurchases) + pagination
+          : (manualShortage.length ? '' : '<div class="empty">目前無缺貨零件（庫存低於 2），也無手動移入的未進貨單</div>')))
+      : (list.length
+        ? docTable(pagedPurchases, 'purchases', '供應商', 'supplierName', purchasesTab !== 'received') + pagination
+        : `<div class="empty">尚無${purchasesTab === 'received' ? '已進貨' : '未進貨'}單</div>`));
 }
 function openPurchaseForm(id = '') {
   closeModal();
